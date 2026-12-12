@@ -5,7 +5,7 @@
  * Al publicar una versión nueva, cambia VERSION para que los teléfonos la tomen.
  */
 'use strict';
-var VERSION = 'jea-v2';
+var VERSION = 'jea-v3';
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', function (ev) {

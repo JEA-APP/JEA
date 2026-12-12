@@ -33,6 +33,24 @@
 
   <div id="aviso" class="aviso oculto" role="status"></div>
 
+  <!-- Escáner de código de barras (se abre desde los botones "Escanear"). -->
+  <div id="escaner" class="escaner oculto" role="dialog" aria-modal="true" aria-labelledby="escTitulo">
+    <div class="escaner-caja">
+      <h2 id="escTitulo">Escanear código de barras</h2>
+      <div id="escCamara" class="escaner-camara oculto">
+        <video id="escVideo" playsinline muted></video>
+        <div class="escaner-guia"></div>
+      </div>
+      <p id="escMsg" class="sub" role="status"></p>
+      <form id="fEsc">
+        <label for="escCodigo">O escribe el código</label>
+        <input id="escCodigo" inputmode="numeric" autocomplete="off" autocapitalize="none" maxlength="40">
+        <button class="btn" type="submit">Usar este código</button>
+      </form>
+      <button class="btn sec" type="button" id="escCerrar">Cancelar</button>
+    </div>
+  </div>
+
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
