@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Solo se cargan archivos de este mismo sitio y solo se habla con el servidor de Apps Script. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b6e4f">
+  <title>JEA</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icono-192.png">
+  <link rel="apple-touch-icon" href="icono-192.png">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header class="barra">
+    <strong>JEA</strong>
+    <span id="quien" class="quien"></span>
+  </header>
+  <div id="senal" class="senal oculto" role="status">Sin señal: ves los últimos datos descargados. Para guardar necesitas conexión.</div>
+
+  <nav id="menu" class="menu oculto">
+    <button data-vista="existencias">Existencias</button>
+    <button data-vista="catalogo">Catálogo</button>
+    <button data-vista="mover" data-roles="ADMIN,ALMACEN">Mover</button>
+    <button data-vista="conteo" data-roles="ADMIN,ALMACEN">Conteo</button>
+    <button data-vista="ajustes">Ajustes</button>
+  </nav>
+
+  <main id="vista" class="vista"><p>Cargando…</p></main>
+
+  <div id="aviso" class="aviso oculto" role="status"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
