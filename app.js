@@ -23,8 +23,13 @@
   var FORMATO_URL = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,120}\/exec$/;
   var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, historialLote: true, listarLotes: true };
   var ESPERA_MS = 30000;
+  // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
+  var VERSION_APP = '3';
 
-  var estado = { api: null, token: null, caduca: 0, usuario: null, productos: [], ubicaciones: [], vista: 'existencias', sinSenal: false, listo: false };
+  // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
+  // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
+  var estado = { api: null, token: null, caduca: 0, usuario: null, productos: [], ubicaciones: [], permisos: null, versionServidor: '',
+    vista: 'existencias', sinSenal: false, listo: false, gen: 0, lotes: {} };
   var $vista = document.getElementById('vista');
 
   // ---------- utilidades ----------
@@ -62,7 +67,7 @@
 
   function llamar(accion, datos) {
     datos = datos || {};
-    if (!estado.api) return Promise.reject(new Error('Falta configurar el servidor.'));
+    if (!estado.api) return Promise.reject(Object.assign(new Error('Falta configurar el servidor.'), { local: true }));
     var control = typeof AbortController === 'function' ? new AbortController() : null;
     var reloj = control ? setTimeout(function () { control.abort(); }, ESPERA_MS) : null;
     return fetch(estado.api, {
@@ -93,7 +98,7 @@
       marcarSenal(true);
       var guardado = LECTURAS[accion] ? leer(claveCache(accion, datos)) : null;
       if (guardado) return guardado.data;
-      throw new Error(LECTURAS[accion] ? 'Sin señal y sin datos guardados de esta pantalla.' : 'Sin señal. Para guardar necesitas conexión.');
+      throw Object.assign(new Error(LECTURAS[accion] ? 'Sin señal y sin datos guardados de esta pantalla.' : 'Sin señal. Para guardar necesitas conexión.'), { local: true });
     });
   }
 
@@ -105,6 +110,25 @@
     clearTimeout(temporizador);
     temporizador = setTimeout(function () { a.className = 'aviso oculto'; }, esError ? 6000 : 3500);
   }
+
+  /**
+   * Texto para el usuario a partir de un error. Los del servidor y los de señal
+   * ya vienen en español; un error interno de la pantalla (en inglés, técnico)
+   * se cambia por uno entendible.
+   */
+  function errorTexto(e) {
+    if (e && (e.servidor || e.local) && e.message) return e.message;
+    return 'Algo falló en la pantalla. Intenta de nuevo; si se repite, cierra y vuelve a abrir la app.';
+  }
+
+  function avisarError(e) { avisar(errorTexto(e), true); }
+
+  /** ¿Sigue abierta la pantalla que pidió los datos? */
+  function vigente(gen) { return gen === estado.gen; }
+
+  // Último recurso: ningún error técnico se muestra tal cual.
+  window.addEventListener('error', function () { if (estado.listo) avisarError(null); });
+  window.addEventListener('unhandledrejection', function (ev) { if (estado.listo) avisarError(ev && ev.reason); });
 
   function guardarSesion() {
     escribir('jea_sesion', estado.token ? { token: estado.token, caduca: estado.caduca, usuario: estado.usuario } : null);
@@ -118,6 +142,43 @@
   }
 
   function puede(roles) { return estado.usuario && roles.split(',').indexOf(estado.usuario.rol) >= 0; }
+
+  // Permisos del perfil (los manda el servidor). Si un servidor viejo no los manda, se usan los de siempre.
+  var NIVEL = { NADA: 0, VER: 1, EDITAR: 2 };
+  var PERMISOS_INICIO = {
+    ALMACEN: { productos: 'EDITAR', registrar_conteo: 'EDITAR', mover: 'EDITAR', contar: 'EDITAR', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    VENDEDOR: { productos: 'VER', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    ADMINISTRATIVO: { productos: 'EDITAR', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', costos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' }
+  };
+  /** ¿El usuario tiene al menos `minimo` (VER o EDITAR) en `accion`? Solo para mostrar u ocultar: el servidor decide. */
+  function puedeP(accion, minimo) {
+    if (!estado.usuario) return false;
+    if (estado.usuario.rol === 'ADMIN') return true;
+    var tabla = estado.permisos || PERMISOS_INICIO[estado.usuario.rol] || {};
+    return (NIVEL[tabla[accion]] || 0) >= NIVEL[minimo || 'VER'];
+  }
+
+  var NOMBRE_ROL = { ADMIN: 'Admin', ALMACEN: 'Almacén', VENDEDOR: 'Vendedor', ADMINISTRATIVO: 'Administrativo' };
+  var NOMBRE_TIPO = { GENERAL: 'Almacén general', CAMIONETA: 'Camioneta', FIJO: 'Almacén fijo' };
+
+  var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  /** "2026-12-12T10:30:00" → "12 dic 2026, 10:30". */
+  function fechaHora(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(String(v || ''));
+    if (!m) return String(v || '');
+    return Number(m[3]) + ' ' + MESES[Number(m[2]) - 1] + ' ' + m[1] + (m[4] ? ', ' + m[4] + ':' + m[5] : '');
+  }
+
+  function dinero(n) { return '$' + Number(n || 0).toFixed(2); }
+
+  var ICONO_CAMARA = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>';
+
+  /** Buscador a lo ancho con la cámara adentro (mismo en Existencias, Catálogo, Mover y Conteo). */
+  function buscador(idInput, idBoton, valor, texto) {
+    return '<div class="buscador"><input id="' + esc(idInput) + '" type="search" autocomplete="off" placeholder="' + esc(texto || 'Buscar por nombre, clave o código') + '" aria-label="Buscar producto"' +
+      (valor ? ' value="' + esc(valor) + '"' : '') + '>' +
+      '<button type="button" class="btn-cam" id="' + esc(idBoton) + '" aria-label="Escanear código de barras" title="Escanear código de barras">' + ICONO_CAMARA + '</button></div>';
+  }
 
   /** Fecha AAAA-MM-DD del teléfono (hora local, no UTC) más `dias`. */
   function hoyMas(dias) {
@@ -143,22 +204,43 @@
     }).join('');
   }
 
-  function opcionesProductos(valor) {
-    return opciones(estado.productos.filter(function (p) { return p.activo === 'SI'; }).map(function (p) {
+  function opcionesProductos(valor, q) {
+    q = String(q || '').trim().toLowerCase();
+    return opciones(estado.productos.filter(function (p) {
+      return p.activo === 'SI' && (!q || p.id === valor || textoBusqueda(p.nombre, p.sku, p.codigo_barras).indexOf(q) >= 0);
+    }).map(function (p) {
       return { valor: p.id, texto: p.nombre + ' · ' + p.sku };
     }), valor, 'Elige un producto');
   }
 
   /** Al escanear en un selector de producto, elige ese producto (si está activo). */
-  function elegirPorCodigo(idSelect, codigo, alElegir) {
+  function elegirPorCodigo(idSelect, codigo, alElegir, siNoExiste) {
     var sel = document.getElementById(idSelect);
     if (!sel) return;
     var p = productoPorCodigo(codigo);
-    if (!p) return avisar('Ningún producto tiene el código ' + codigo + '.', true);
+    if (!p) { avisar('Ningún producto tiene el código ' + codigo + '.', true); if (siNoExiste) siNoExiste(codigo); return; }
     if (p.activo !== 'SI') return avisar(p.nombre + ' está inactivo en el catálogo.', true);
+    if (!Array.prototype.some.call(sel.options, function (o) { return o.value === p.id; })) sel.innerHTML = opcionesProductos(p.id);
     sel.value = p.id;
     avisar(p.nombre);
     if (alElegir) alElegir();
+  }
+
+  /**
+   * Buscador arriba de un selector de producto (Mover y Conteo): al escribir
+   * deja en la lista solo los que coinciden; si queda uno, lo elige.
+   */
+  function filtrarSelector(idInput, idSelect, alElegir) {
+    var caja = document.getElementById(idInput);
+    caja.oninput = function () {
+      var sel = document.getElementById(idSelect);
+      var antes = sel.value;
+      sel.innerHTML = opcionesProductos(antes, caja.value);
+      var reales = Array.prototype.filter.call(sel.options, function (o) { return o.value; });
+      if (caja.value.trim() && reales.length === 1) sel.value = reales[0].value;
+      else if (!reales.some(function (o) { return o.value === antes; })) sel.value = '';
+      if (sel.value !== antes && alElegir) alElegir();
+    };
   }
 
   function opcionesUbicaciones(valor, filtro) {
@@ -170,7 +252,7 @@
   function formulario(id) {
     var f = document.getElementById(id);
     var datos = {};
-    Array.prototype.forEach.call(f.elements, function (el) { if (el.name) datos[el.name] = el.value; });
+    Array.prototype.forEach.call(f.elements, function (el) { if (el.name && !el.disabled) datos[el.name] = el.value; });
     return datos;
   }
 
@@ -178,13 +260,18 @@
 
   /** Catálogo y almacenes en una sola llamada. */
   function cargarBase() {
-    return llamar('datosBase').then(function (r) { return [r.productos, r.ubicaciones]; }, function (e) {
+    return llamar('datosBase').then(function (r) {
+      estado.permisos = r.permisos || null;
+      estado.versionServidor = r.version || '';
+      return [r.productos, r.ubicaciones];
+    }, function (e) {
       // Sin señal y sin esta llamada guardada todavía (o servidor anterior): las dos llamadas de antes.
       if (e && e.servidor && !/Acción desconocida/.test(e.message)) throw e;
       return Promise.all([llamar('listarProductos'), llamar('listarUbicaciones')]);
     }).then(function (r) {
       estado.productos = r[0].sort(function (a, b) { return a.nombre.localeCompare(b.nombre); });
-      estado.ubicaciones = r[1].sort(function (a, b) { return a.tipo === b.tipo ? a.nombre.localeCompare(b.nombre) : (a.tipo === 'GENERAL' ? -1 : 1); });
+      var orden = { GENERAL: 0, FIJO: 1, CAMIONETA: 2 };
+      estado.ubicaciones = r[1].sort(function (a, b) { return a.tipo === b.tipo ? a.nombre.localeCompare(b.nombre) : (orden[a.tipo] || 0) - (orden[b.tipo] || 0); });
     });
   }
 
@@ -219,7 +306,7 @@
   var ignorarPop = 0;
 
   function botonEscaner(id) {
-    return '<button type="button" class="btn-esc" id="' + esc(id) + '" aria-label="Escanear código de barras">Escanear</button>';
+    return '<button type="button" class="btn-cam" id="' + esc(id) + '" aria-label="Escanear código de barras" title="Escanear código de barras">' + ICONO_CAMARA + '</button>';
   }
 
   function conEscaner(idBoton, alLeer) {
@@ -325,6 +412,7 @@
   function mostrar(st) {
     st = st && st.p ? st : { p: 'existencias' };
     estado.vista = st.p;
+    estado.gen++;
     var pestana = { historial: 'existencias', producto: 'catalogo' }[st.p] || st.p;
     Array.prototype.forEach.call(document.querySelectorAll('#menu button'), function (b) { b.classList.toggle('activo', b.dataset.vista === pestana); });
     if (st.p === 'historial') return verHistorial(st.lote);
@@ -390,7 +478,7 @@
         estado.token = r.token; estado.caduca = r.caduca; estado.usuario = r.usuario; guardarSesion();
         $vista.innerHTML = '<div class="panel"><p>Cargando…</p></div>';
         iniciar();
-      }).catch(function (e) { enviando(b, false); avisar(e.message, true); });
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
   }
 
@@ -415,7 +503,7 @@
       ev.preventDefault();
       var b = ev.target.querySelector('button'); enviando(b, true);
       cambiarPin('fPinNuevo', function () { avisar('PIN guardado.'); iniciar(); })
-        .catch(function (e) { enviando(b, false); avisar(e.message, true); });
+        .catch(function (e) { enviando(b, false); avisarError(e); });
     };
     document.getElementById('salirPin').onclick = function () { salir(false); };
   }
@@ -428,25 +516,38 @@
     pantallaLogin();
   }
 
+  /** Muestra solo las pestañas que el perfil puede usar (data-permiso="accion:NIVEL"). */
+  function pintarMenu() {
+    Array.prototype.forEach.call(document.querySelectorAll('#menu button'), function (b) {
+      var req = (b.dataset.permiso || '').split(':');
+      b.classList.toggle('oculto', !!req[0] && !puedeP(req[0], req[1] || 'VER'));
+      b.onclick = function () { if (estado.listo) ir(b.dataset.vista); };
+    });
+    pintarPie();
+  }
+
+  function pintarPie() {
+    var pie = document.getElementById('pie');
+    if (pie) pie.textContent = 'JEA · versión ' + VERSION_APP;
+  }
+
   function iniciar() {
     estado.listo = false;
     if (estado.usuario.debe_cambiar === 'SI') return pantallaCambiarPin();
-    document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + estado.usuario.rol;
+    document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (NOMBRE_ROL[estado.usuario.rol] || estado.usuario.rol);
     var menu = document.getElementById('menu');
     menu.classList.remove('oculto');
-    Array.prototype.forEach.call(menu.querySelectorAll('button'), function (b) {
-      b.classList.toggle('oculto', !!b.dataset.roles && !puede(b.dataset.roles));
-      b.onclick = function () { if (estado.listo) ir(b.dataset.vista); };
-    });
+    pintarMenu();
     // La tarjeta de entrada se quita de inmediato; mientras llegan los datos se ve "Cargando…".
     $vista.innerHTML = '<div class="panel"><p>Cargando…</p></div>';
     cargarBase().then(function () {
+      pintarMenu();
       estado.listo = true;
       history.replaceState({ p: 'existencias' }, '');
       mostrar({ p: 'existencias' });
     }).catch(function (e) {
       if (!estado.token) return;
-      $vista.innerHTML = '<div class="panel"><p>' + esc(e.message) + '</p><button class="btn" type="button" id="reintentar">Intentar de nuevo</button></div>';
+      $vista.innerHTML = '<div class="panel"><p>' + esc(errorTexto(e)) + '</p><button class="btn" type="button" id="reintentar">Intentar de nuevo</button></div>';
       document.getElementById('reintentar').onclick = iniciar;
     });
   }
@@ -455,25 +556,34 @@
 
   // Tramos de caducidad para Existencias (días que faltan; los colores de las etiquetas no cambian).
   var TRAMOS = [
+    { id: 'todos', texto: 'Todos', entra: function () { return true; } },
     { id: 'caducados', texto: 'Caducados', entra: function (d) { return d !== null && d < 0; } },
     { id: 'd30', texto: '30 días o menos', entra: function (d) { return d !== null && d >= 0 && d <= 30; } },
     { id: 'd60', texto: '31 a 60 días', entra: function (d) { return d !== null && d > 30 && d <= 60; } },
-    { id: 'd90', texto: '61 a 90 días', entra: function (d) { return d !== null && d > 60 && d <= 90; } },
-    { id: 'todos', texto: 'Todos', entra: function () { return true; } }
+    { id: 'd90', texto: '61 a 90 días', entra: function (d) { return d !== null && d > 60 && d <= 90; } }
   ];
+
+  /** Cantidad en piezas, y si el producto viene en caja, también en cajas + sueltas. */
+  function cantidadTexto(n, producto) {
+    var pc = Number(producto && producto.piezas_caja) || 1;
+    if (pc <= 1 || n < pc) return String(n);
+    var cajas = Math.floor(n / pc), sueltas = n % pc;
+    return n + ' <span class="sub">(' + cajas + (cajas === 1 ? ' caja' : ' cajas') + (sueltas ? ' + ' + sueltas : '') + ')</span>';
+  }
 
   function vistaExistencias(st) {
     st = st || {};
+    var gen = estado.gen;
     var tramo = TRAMOS.some(function (t) { return t.id === st.tramo; }) ? st.tramo : 'todos';
     $vista.innerHTML =
-      '<h2>Existencias</h2><div class="panel"><div class="fila">' +
-      '<div><label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select></div>' +
-      '<div><label for="exBus">Buscar</label><div class="con-esc"><input id="exBus" placeholder="Nombre, clave o código"' + (st.q ? ' value="' + esc(st.q) + '"' : '') + '>' + botonEscaner('exEsc') + '</div></div></div>' +
+      '<h2>Existencias</h2><div class="panel">' +
+      buscador('exBus', 'exEsc', st.q) +
+      '<label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select>' +
       '<div id="exTramos" class="tramos" role="group" aria-label="Filtrar por caducidad"></div></div>' +
       '<ul id="exLista" class="lista"><li>Cargando…</li></ul>';
     var datos = null;
     function pintar() {
-      if (!datos) return;
+      if (!datos || !vigente(gen)) return;
       var q = document.getElementById('exBus').value.trim().toLowerCase();
       var buscadas = datos.filter(function (e) {
         var p = productoPorId(e.producto_id);
@@ -496,9 +606,10 @@
         return a.producto.localeCompare(b.producto);
       });
       document.getElementById('exLista').innerHTML = filas.length ? filas.map(function (e) {
+        var p = productoPorId(e.producto_id);
         return '<li class="clic" data-lote="' + esc(e.lote_id) + '"><strong>' + esc(e.producto) + '</strong> <span class="sub">' + esc(e.sku) + '</span>' +
           '<div class="sub">' + esc(e.ubicacion) + ' · Lote ' + esc(e.lote) + ' ' + etiquetaCaducidad(e.caducidad) + '</div>' +
-          '<div class="cant"><span>Facturado: <b>' + esc(e.cant_facturada) + '</b></span><span>No facturado: <b>' + esc(e.cant_no_facturada) + '</b></span></div></li>';
+          '<div class="cant"><span>Facturado: <b>' + cantidadTexto(Number(e.cant_facturada) || 0, p) + '</b></span><span>No facturado: <b>' + cantidadTexto(Number(e.cant_no_facturada) || 0, p) + '</b></span></div></li>';
       }).join('') : '<li>No hay existencias con ese filtro.</li>';
       Array.prototype.forEach.call(document.querySelectorAll('#exLista li[data-lote]'), function (li) {
         li.onclick = function () { abrir({ p: 'historial', lote: li.dataset.lote }); };
@@ -507,15 +618,20 @@
     function cargar() {
       var ub = document.getElementById('exUb').value;
       recordar({ ub: ub });
-      llamar('existencias', { ubicacion_id: ub }).then(function (r) { datos = r; pintar(); })
-        .catch(function (e) { avisar(e.message, true); });
+      llamar('existencias', { ubicacion_id: ub }).then(function (r) {
+        if (!vigente(gen)) return;
+        datos = r;
+        // Para que el historial muestre de inmediato de qué lote se trata.
+        r.forEach(function (e) { estado.lotes[e.lote_id] = { producto: e.producto, sku: e.sku, lote: e.lote, caducidad: e.caducidad, producto_id: e.producto_id }; });
+        pintar();
+      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
     }
     document.getElementById('exUb').onchange = cargar;
     document.getElementById('exBus').oninput = function () { recordar({ q: this.value }); pintar(); };
     conEscaner('exEsc', function (codigo) {
+      if (!vigente(gen)) return;
       var p = productoPorCodigo(codigo);
       var caja = document.getElementById('exBus');
-      if (!caja) return;
       caja.value = p && p.codigo_barras ? String(p.codigo_barras) : codigo;
       recordar({ q: caja.value });
       pintar();
@@ -524,31 +640,67 @@
     cargar();
   }
 
+  var TIPO_MOV = { CONTEO: 'Conteo', TRASPASO: 'Traspaso', DEVOLUCION: 'Devolución' };
+
+  function conSigno(n) { n = Number(n) || 0; return n > 0 ? '+' + n : (n < 0 ? '−' + Math.abs(n) : '0'); }
+
+  /** Una tarjeta por movimiento: tipo y fecha, de dónde a dónde, cantidades y quién. */
+  function tarjetaMovimiento(m) {
+    var conteo = m.tipo === 'CONTEO';
+    var donde = m.origen && m.destino ? esc(m.origen) + ' → ' + esc(m.destino) : 'En: ' + esc(m.destino || m.origen || '—');
+    var f = conteo ? conSigno(m.cant_facturada) : String(Number(m.cant_facturada) || 0);
+    var nf = conteo ? conSigno(m.cant_no_facturada) : String(Number(m.cant_no_facturada) || 0);
+    return '<li class="mov"><div class="mov-cab"><strong>' + esc(TIPO_MOV[m.tipo] || m.tipo) + '</strong><span class="sub">' + esc(fechaHora(m.fecha)) + '</span></div>' +
+      '<div>' + donde + '</div>' +
+      '<div class="cant"><span>Facturado: <b>' + esc(f) + '</b></span><span>No facturado: <b>' + esc(nf) + '</b></span></div>' +
+      (conteo ? '<div class="sub">En el conteo se guarda la diferencia contra lo que había.</div>' : '') +
+      '<div class="sub">Quién: ' + esc(m.usuario || '—') + (m.nota ? ' · ' + esc(m.nota) : '') + '</div></li>';
+  }
+
   function verHistorial(loteId) {
-    $vista.innerHTML = '<h2>Historial del lote</h2><button class="btn sec" id="volver">Volver</button><div id="hist" class="panel">Cargando…</div>';
+    var gen = estado.gen;
+    var info = estado.lotes[loteId];
+    $vista.innerHTML = '<h2>Historial del lote</h2><button class="btn sec" id="volver" type="button">Volver</button>' +
+      (info ? '<div class="panel"><strong>' + esc(info.producto) + '</strong> <span class="sub">' + esc(info.sku) + '</span><div class="sub">Lote ' + esc(info.lote) + ' ' + etiquetaCaducidad(info.caducidad) + '</div></div>' : '') +
+      '<ul id="hist" class="lista"><li>Cargando…</li></ul>';
     document.getElementById('volver').onclick = function () { regresar('existencias'); };
-    llamar('historialLote', { lote_id: loteId }).then(function (r) {
-      document.getElementById('hist').innerHTML = r.length ? '<table><tr><th>Fecha</th><th>Tipo</th><th>De → a</th><th>F</th><th>NF</th><th>Quién</th></tr>' + r.map(function (m) {
-        return '<tr><td>' + esc(m.fecha.replace('T', ' ')) + '</td><td>' + esc(m.tipo) + '</td><td>' + esc((m.origen || '—') + ' → ' + (m.destino || '—')) + '</td><td>' + esc(m.cant_facturada) + '</td><td>' + esc(m.cant_no_facturada) + '</td><td>' + esc(m.usuario) + '</td></tr>';
-      }).join('') + '</table>' : 'Sin movimientos.';
-    }).catch(function (e) { avisar(e.message, true); });
+    function pintar(r) {
+      document.getElementById('hist').innerHTML = r.length ? r.map(tarjetaMovimiento).join('') : '<li>Sin movimientos.</li>';
+    }
+    // Lo último que se vio de este lote aparece de inmediato; luego se actualiza.
+    var guardado = leer(claveCache('historialLote', { lote_id: loteId }));
+    if (guardado && guardado.data) pintar(guardado.data);
+    function cargar() {
+      llamar('historialLote', { lote_id: loteId }).then(function (r) { if (vigente(gen)) pintar(r); }).catch(function (e) {
+        if (!vigente(gen)) return;
+        if (guardado && guardado.data) return avisarError(e);
+        document.getElementById('hist').innerHTML = '<li>' + esc(errorTexto(e)) + '<button class="btn sec" type="button" id="histOtraVez">Intentar de nuevo</button></li>';
+        document.getElementById('histOtraVez').onclick = function () { document.getElementById('hist').innerHTML = '<li>Cargando…</li>'; cargar(); };
+      });
+    }
+    cargar();
   }
 
   // ---------- catálogo ----------
 
   function vistaCatalogo(st) {
     st = st || {};
-    var editar = puede('ADMIN,ALMACEN');
+    var gen = estado.gen;
+    var editar = puedeP('productos', 'EDITAR');
     $vista.innerHTML = '<h2>Catálogo</h2>' +
-      (editar ? '<button class="btn" id="nuevoP">Agregar producto</button>' : '') +
-      '<div class="panel"><div class="con-esc"><input id="catBus" placeholder="Buscar por nombre, clave o código" aria-label="Buscar producto"' + (st.q ? ' value="' + esc(st.q) + '"' : '') + '>' + botonEscaner('catEsc') + '</div></div><ul id="catLista" class="lista"></ul>';
+      '<div class="panel">' + buscador('catBus', 'catEsc', st.q) + '</div>' +
+      (editar ? '<button class="btn" id="nuevoP" type="button">Agregar producto</button>' : '') +
+      '<ul id="catLista" class="lista"></ul>';
     function pintar() {
+      if (!vigente(gen)) return;
       var q = document.getElementById('catBus').value.trim().toLowerCase();
       var lista = estado.productos.filter(function (p) { return !q || textoBusqueda(p.nombre, p.sku, p.codigo_barras).indexOf(q) >= 0; });
       document.getElementById('catLista').innerHTML = lista.length ? lista.map(function (p) {
+        var pc = Number(p.piezas_caja) || 1;
         return '<li' + (editar ? ' class="clic" data-id="' + esc(p.id) + '"' : '') + '><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
-          '<div class="sub">' + esc([p.presentacion, p.unidad, p.categoria].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div></li>';
-      }).join('') : '<li>No hay productos todavía.</li>';
+          '<div class="sub">' + esc([p.presentacion, p.categoria, pc > 1 ? pc + ' piezas por caja' : ''].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div>' +
+          (Number(p.precio_general) || Number(p.precio_caja_general) ? '<div class="sub">Precio: ' + esc(dinero(p.precio_general)) + ' pieza' + (pc > 1 && Number(p.precio_caja_general) ? ' · ' + esc(dinero(p.precio_caja_general)) + ' caja' : '') + '</div>' : '') + '</li>';
+      }).join('') : '<li>No hay productos con esa búsqueda.</li>';
       Array.prototype.forEach.call(document.querySelectorAll('#catLista li[data-id]'), function (li) {
         li.onclick = function () { abrir({ p: 'producto', id: li.dataset.id }); };
       });
@@ -556,9 +708,9 @@
     if (editar) document.getElementById('nuevoP').onclick = function () { abrir({ p: 'producto', id: '' }); };
     document.getElementById('catBus').oninput = function () { recordar({ q: this.value }); pintar(); };
     conEscaner('catEsc', function (codigo) {
+      if (!vigente(gen)) return;
       var p = productoPorCodigo(codigo);
       var caja = document.getElementById('catBus');
-      if (!caja) return;
       caja.value = p && p.codigo_barras ? String(p.codigo_barras) : codigo;
       recordar({ q: caja.value });
       pintar();
@@ -567,58 +719,163 @@
     pintar();
   }
 
+  /** Revisa los precios mientras se escriben (el servidor vuelve a revisar al guardar). */
+  function revisarPreciosForm(f) {
+    function n(nombre) { var el = f.querySelector('[name=' + nombre + ']'); return el && !el.disabled ? Number(el.value) || 0 : null; }
+    var pc = Math.max(1, Math.floor(Number(f.querySelector('[name=piezas_caja]').value) || 1));
+    var gp = n('precio_general'), gc = pc > 1 ? n('precio_caja_general') : 0;
+    var mp = n('precio_min_pieza'), mc = pc > 1 ? n('precio_min_caja') : null;
+    var errores = [], avisos = [];
+    if (mp !== null && gp && mp > gp) errores.push('El mínimo por pieza no puede ser mayor que el precio general por pieza.');
+    if (mc !== null && gc && mc > gc) errores.push('El mínimo por caja no puede ser mayor que el precio general por caja.');
+    if (pc > 1 && gp && gc && gc / pc > gp) avisos.push('Ojo: en caja sale a ' + dinero(gc / pc) + ' por pieza, más caro que la pieza suelta (' + dinero(gp) + ').');
+    return { errores: errores, avisos: avisos, piezas: pc };
+  }
+
   function formProducto(id) {
-    var p = estado.productos.filter(function (x) { return x.id === id; })[0] || { requiere_lote: 'SI', activo: 'SI', unidad: 'PZA' };
+    var gen = estado.gen;
+    var p = estado.productos.filter(function (x) { return x.id === id; })[0] || { requiere_lote: 'SI', activo: 'SI', unidad: 'PZA', piezas_caja: 1 };
     var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
+    var verCostos = puedeP('costos', 'VER'), editarCostos = puedeP('costos', 'EDITAR');
+    var desactivar = puedeP('borrar', 'EDITAR');
+    var pc = Number(p.piezas_caja) || 1;
+    function precio(nombre, valor) { return '<input name="' + nombre + '" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(Number(valor) ? Number(valor) : '') + '">'; }
     $vista.innerHTML = '<h2>' + (id ? 'Editar producto' : 'Nuevo producto') + '</h2><form id="fProd" class="panel">' +
       '<input type="hidden" name="id" value="' + esc(p.id || '') + '">' +
       '<label>Clave (SKU)</label><input name="sku" required value="' + esc(p.sku || '') + '">' +
       '<label>Nombre</label><input name="nombre" required value="' + esc(p.nombre || '') + '">' +
+      '<label for="fpCodigo">Código de barras (uno por producto)</label><div class="buscador"><input id="fpCodigo" name="codigo_barras" inputmode="numeric" autocomplete="off" maxlength="40" value="' + esc(p.codigo_barras || '') + '">' + botonEscaner('fpEsc') + '</div>' +
+      '<div id="fpCodAviso" class="sub"></div>' +
       '<label>Presentación</label><input name="presentacion" value="' + esc(p.presentacion || '') + '">' +
       '<div class="fila"><div><label>Unidad</label><input name="unidad" value="' + esc(p.unidad || '') + '"></div>' +
       '<div><label>Categoría</label><input name="categoria" value="' + esc(p.categoria || '') + '"></div></div>' +
+      '<label for="fpPiezas">Piezas por caja</label><input id="fpPiezas" name="piezas_caja" type="number" min="1" step="1" inputmode="numeric" value="' + esc(pc) + '">' +
+      '<p class="sub">Las existencias se guardan en piezas. Si viene en caja, al mover o contar puedes poner cajas y piezas sueltas.</p>' +
+      '<h3>Precios</h3>' +
+      '<div class="fila"><div><label>General por pieza</label>' + precio('precio_general', p.precio_general) + '</div>' +
+      '<div class="solo-caja"><label>General por caja</label>' + precio('precio_caja_general', p.precio_caja_general) + '</div></div>' +
+      (verCostos ? '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
+        '<div class="solo-caja"><label>Mínimo por caja</label><input name="precio_min_caja" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
+        '<p class="sub">El mínimo es lo más bajo que un vendedor puede dar. Solo lo ve quien tiene permiso.</p>' : '') +
+      '<div id="fpPrecios" class="sub"></div>' +
       '<div class="fila"><div><label>Lleva lote y caducidad</label><select name="requiere_lote">' + opciones(sn, p.requiere_lote) + '</select></div>' +
-      '<div><label>Activo</label><select name="activo">' + opciones(sn, p.activo) + '</select></div></div>' +
+      (desactivar || p.activo !== 'SI' ? '<div><label>Activo</label><select name="activo"' + (desactivar ? '' : ' disabled') + '>' + opciones(sn, p.activo) + '</select></div>' : '') + '</div>' +
       '<button class="btn" type="submit">Guardar</button><button class="btn sec" type="button" id="cancelar">Cancelar</button></form>';
+    var f = document.getElementById('fProd');
     document.getElementById('cancelar').onclick = function () { regresar('catalogo'); };
-    document.getElementById('fProd').onsubmit = function (ev) {
+
+    function actualizar() {
+      var r = revisarPreciosForm(f);
+      Array.prototype.forEach.call(f.querySelectorAll('.solo-caja'), function (el) { el.classList.toggle('oculto', r.piezas <= 1); });
+      document.getElementById('fpPrecios').innerHTML = r.errores.concat(r.avisos).map(function (t) { return '<div>' + esc(t) + '</div>'; }).join('');
+      document.getElementById('fpPrecios').classList.toggle('error-txt', r.errores.length > 0);
+      var cod = document.getElementById('fpCodigo').value.trim();
+      var otro = cod ? productoPorCodigo(cod) : null;
+      document.getElementById('fpCodAviso').textContent = otro && otro.id !== p.id && otro.codigo_barras ? 'Ese código ya es de ' + otro.nombre + '.' : '';
+      return r;
+    }
+    f.oninput = actualizar;
+    conEscaner('fpEsc', function (codigo) { if (!vigente(gen)) return; document.getElementById('fpCodigo').value = codigo; actualizar(); });
+    actualizar();
+
+    // Los mínimos se piden aparte (van cifrados y solo con permiso).
+    if (verCostos) {
+      var mins = f.querySelectorAll('[name=precio_min_pieza], [name=precio_min_caja]');
+      var listos = function (d) {
+        Array.prototype.forEach.call(mins, function (el) {
+          el.value = d && Number(d[el.name]) ? Number(d[el.name]) : '';
+          el.placeholder = '';
+          // Sin permiso de editar costos se ven pero no se mandan.
+          el.disabled = !editarCostos;
+          el.readOnly = !editarCostos;
+        });
+        actualizar();
+      };
+      if (!id) listos(null);
+      else llamar('detalleProducto', { id: id }).then(function (d) { if (vigente(gen)) listos(d); }).catch(function (e) {
+        if (!vigente(gen)) return;
+        // Si no llegan, no se mandan (así no se borran).
+        Array.prototype.forEach.call(mins, function (el) { el.placeholder = 'No se pudo cargar'; });
+        avisarError(e);
+      });
+    }
+
+    f.onsubmit = function (ev) {
       ev.preventDefault();
-      var b = ev.target.querySelector('button[type=submit]'); enviando(b, true);
-      llamar('guardarProducto', formulario('fProd')).then(function () {
-        avisar('Producto guardado.');
+      var r = actualizar();
+      if (r.errores.length) return avisar(r.errores[0], true);
+      var b = f.querySelector('button[type=submit]'); enviando(b, true);
+      llamar('guardarProducto', formulario('fProd')).then(function (g) {
+        avisar(g && g.avisos && g.avisos.length ? 'Producto guardado. ' + g.avisos.join(' ') : 'Producto guardado.');
         return cargarBase();
-      }).then(function () { regresar('catalogo'); }).catch(function (e) { enviando(b, false); avisar(e.message, true); });
+      }).then(function () { if (vigente(gen)) regresar('catalogo'); }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
   }
 
-  // ---------- mover (traspaso y devolución) ----------
+  /**
+   * Campos de cantidad para Mover y Conteo. Si el producto viene en caja:
+   * cajas + piezas sueltas, y abajo el total en piezas.
+   */
+  function camposCantidad(pref, etiquetas) {
+    function bloque(tipo, texto) {
+      return '<div class="cantidades"><label>' + esc(texto) + '</label><div class="fila">' +
+        '<div class="en-caja oculto"><input name="cajas_' + tipo + '" type="number" min="0" step="1" inputmode="numeric" value="0" disabled aria-label="' + esc(texto) + ' en cajas"><span class="sub">cajas</span></div>' +
+        '<div><input name="cant_' + tipo + '" type="number" min="0" step="1" inputmode="numeric" value="0" aria-label="' + esc(texto) + ' en piezas"><span class="sub unidad-pz">piezas</span></div></div>' +
+        '<div class="sub total-pz" id="' + pref + 'Tot_' + tipo + '"></div></div>';
+    }
+    return '<div class="fila">' + bloque('facturada', etiquetas[0]) + bloque('no_facturada', etiquetas[1]) + '</div>';
+  }
+
+  /** Ajusta los campos de cantidad al producto elegido. */
+  function ajustarCantidades(form, pref, producto) {
+    var pc = Number(producto && producto.piezas_caja) || 1;
+    Array.prototype.forEach.call(form.querySelectorAll('.en-caja'), function (el) {
+      el.classList.toggle('oculto', pc <= 1);
+      var inp = el.querySelector('input');
+      inp.disabled = pc <= 1;
+      if (pc <= 1) inp.value = 0;
+    });
+    Array.prototype.forEach.call(form.querySelectorAll('.unidad-pz'), function (el) { el.textContent = pc > 1 ? 'piezas sueltas' : 'piezas'; });
+    ['facturada', 'no_facturada'].forEach(function (t) {
+      var cajas = form.querySelector('[name=cajas_' + t + ']');
+      var piezas = form.querySelector('[name=cant_' + t + ']');
+      var total = (pc > 1 ? (Number(cajas.value) || 0) * pc : 0) + (Number(piezas.value) || 0);
+      document.getElementById(pref + 'Tot_' + t).textContent = pc > 1 ? '= ' + total + ' piezas (caja de ' + pc + ')' : '';
+    });
+  }
+
+  function limpiarCantidades(form) {
+    Array.prototype.forEach.call(form.querySelectorAll('.cantidades input'), function (el) { el.value = 0; });
+  }
+
+  // ---------- mover (entre almacenes, a camionetas y devoluciones) ----------
 
   function vistaMover() {
+    var gen = estado.gen;
+    var general = estado.ubicaciones.filter(function (u) { return u.tipo === 'GENERAL'; })[0];
     $vista.innerHTML = '<h2>Mover producto</h2><form id="fMov" class="panel">' +
-      '<label>Movimiento</label><select id="movTipo"><option value="T">Del almacén general a una camioneta</option><option value="D">Devolver de una camioneta al general</option></select>' +
-      '<label>Camioneta</label><select id="movCam" required>' + opcionesUbicaciones('', function (u) { return u.tipo === 'CAMIONETA'; }) + '</select>' +
-      '<label for="movProd">Producto</label><div class="con-esc"><select name="producto_id" id="movProd" required>' + opcionesProductos('') + '</select>' + botonEscaner('movEsc') + '</div>' +
+      '<div class="fila"><div><label for="movOrigen">De</label><select id="movOrigen" name="origen_id" required>' + opcionesUbicaciones(general ? general.id : '') + '</select></div>' +
+      '<div><label for="movDestino">A</label><select id="movDestino" name="destino_id" required>' + opcionesUbicaciones('') + '</select></div></div>' +
+      '<label for="movBus">Producto</label>' + buscador('movBus', 'movEsc', '') +
+      '<select name="producto_id" id="movProd" required aria-label="Producto">' + opcionesProductos('') + '</select>' +
       '<label>Lote</label><select name="lote_id" id="movLote"><option value="">Automático (primero el que caduca antes)</option></select>' +
-      '<div class="fila"><div><label>Facturado</label><input name="cant_facturada" type="number" min="0" step="1" inputmode="numeric" value="0"></div>' +
-      '<div><label>No facturado</label><input name="cant_no_facturada" type="number" min="0" step="1" inputmode="numeric" value="0"></div></div>' +
+      camposCantidad('mov', ['Facturado', 'No facturado']) +
       '<label>Nota (opcional)</label><input name="nota" maxlength="200">' +
       '<div id="movDisp" class="sub"></div>' +
       '<button class="btn" type="submit">Mover</button></form><div id="movRes"></div>';
-    var general = estado.ubicaciones.filter(function (u) { return u.tipo === 'GENERAL'; })[0];
+    var f = document.getElementById('fMov');
 
-    function origenDestino() {
-      var cam = document.getElementById('movCam').value;
-      var tipo = document.getElementById('movTipo').value;
-      return tipo === 'T' ? { origen: general && general.id, destino: cam } : { origen: cam, destino: general && general.id };
-    }
     function cargarLotes() {
+      if (!vigente(gen)) return;
       var prod = document.getElementById('movProd').value;
-      var od = origenDestino();
+      var origen = document.getElementById('movOrigen').value;
       var sel = document.getElementById('movLote');
+      ajustarCantidades(f, 'mov', productoPorId(prod));
       sel.innerHTML = '<option value="">Automático (primero el que caduca antes)</option>';
       document.getElementById('movDisp').textContent = '';
-      if (!prod || !od.origen) return;
-      llamar('existencias', { ubicacion_id: od.origen, producto_id: prod }).then(function (r) {
+      if (!prod || !origen) return;
+      llamar('existencias', { ubicacion_id: origen, producto_id: prod }).then(function (r) {
+        if (!vigente(gen)) return;
         var tf = 0, tnf = 0;
         r.forEach(function (e) {
           tf += e.cant_facturada; tnf += e.cant_no_facturada;
@@ -627,129 +884,268 @@
           o.textContent = 'Lote ' + e.lote + ' · cad. ' + (e.caducidad || 's/f') + ' · F ' + e.cant_facturada + ' / NF ' + e.cant_no_facturada;
           sel.appendChild(o);
         });
-        document.getElementById('movDisp').textContent = 'Disponible en el origen: facturado ' + tf + ', no facturado ' + tnf + '.';
-      }).catch(function (e) { avisar(e.message, true); });
+        document.getElementById('movDisp').textContent = 'Disponible en el origen: facturado ' + tf + ', no facturado ' + tnf + ' piezas.';
+      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
     }
-    ['movTipo', 'movCam', 'movProd'].forEach(function (id) { document.getElementById(id).onchange = cargarLotes; });
-    conEscaner('movEsc', function (codigo) { elegirPorCodigo('movProd', codigo, cargarLotes); });
+    ['movOrigen', 'movProd'].forEach(function (id) { document.getElementById(id).onchange = cargarLotes; });
+    f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'mov', productoPorId(document.getElementById('movProd').value)); };
+    filtrarSelector('movBus', 'movProd', cargarLotes);
+    conEscaner('movEsc', function (codigo) { if (vigente(gen)) elegirPorCodigo('movProd', codigo, cargarLotes); });
+    ajustarCantidades(f, 'mov', null);
 
-    document.getElementById('fMov').onsubmit = function (ev) {
+    f.onsubmit = function (ev) {
       ev.preventDefault();
       var datos = formulario('fMov');
-      var od = origenDestino();
-      if (!od.origen || !od.destino) return avisar('Elige la camioneta.', true);
-      datos.origen_id = od.origen; datos.destino_id = od.destino;
-      var b = ev.target.querySelector('button[type=submit]'); enviando(b, true);
+      if (!datos.origen_id || !datos.destino_id) return avisar('Elige de dónde y a dónde.', true);
+      if (datos.origen_id === datos.destino_id) return avisar('El origen y el destino son el mismo.', true);
+      var b = f.querySelector('button[type=submit]'); enviando(b, true);
       llamar('traspasar', datos).then(function (r) {
+        if (!vigente(gen)) return;
         enviando(b, false);
         avisar('Movimiento guardado.');
         document.getElementById('movRes').innerHTML = '<div class="resumen">Folio ' + esc(r.folio) + ':<br>' + r.lineas.map(function (l) {
           return 'Lote ' + esc(l.lote) + ' (cad. ' + esc(l.caducidad || 's/f') + ') · F ' + esc(l.cant_facturada) + ' · NF ' + esc(l.cant_no_facturada);
         }).join('<br>') + '</div>';
-        ev.target.querySelector('[name=cant_facturada]').value = 0;
-        ev.target.querySelector('[name=cant_no_facturada]').value = 0;
+        limpiarCantidades(f);
         cargarLotes();
-      }).catch(function (e) { enviando(b, false); avisar(e.message, true); });
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
   }
 
   // ---------- conteo físico ----------
 
   function vistaConteo() {
+    var gen = estado.gen;
+    var registrar = puedeP('registrar_conteo', 'EDITAR');
     $vista.innerHTML = '<h2>Conteo físico</h2><p class="sub">Escribe lo que hay físicamente de un lote en una ubicación. El sistema guarda la diferencia como movimiento.</p>' +
       '<form id="fCon" class="panel">' +
       '<label>Ubicación</label><select name="ubicacion_id" required>' + opcionesUbicaciones('') + '</select>' +
-      '<label for="conProd">Producto</label><div class="con-esc"><select name="producto_id" id="conProd" required>' + opcionesProductos('') + '</select>' + botonEscaner('conEsc') + '</div>' +
+      '<label for="conBus">Producto</label>' + buscador('conBus', 'conEsc', '') +
+      '<select name="producto_id" id="conProd" required aria-label="Producto">' + opcionesProductos('') + '</select>' +
+      '<div id="conNuevo"></div>' +
       '<div class="fila"><div><label>Lote</label><input name="lote" maxlength="40"></div>' +
       '<div><label>Caducidad</label><input name="caducidad" type="date"></div></div>' +
-      '<div class="fila"><div><label>Facturado contado</label><input name="cant_facturada" type="number" min="0" step="1" inputmode="numeric" value="0"></div>' +
-      '<div><label>No facturado contado</label><input name="cant_no_facturada" type="number" min="0" step="1" inputmode="numeric" value="0"></div></div>' +
+      camposCantidad('con', ['Facturado contado', 'No facturado contado']) +
       '<label>Nota (opcional)</label><input name="nota" maxlength="200">' +
       '<button class="btn" type="submit">Guardar conteo</button></form>';
-    conEscaner('conEsc', function (codigo) { elegirPorCodigo('conProd', codigo); });
-    document.getElementById('fCon').onsubmit = function (ev) {
+    var f = document.getElementById('fCon');
+    function alElegir() { if (vigente(gen)) { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); document.getElementById('conNuevo').innerHTML = ''; } }
+    document.getElementById('conProd').onchange = alElegir;
+    f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); };
+    filtrarSelector('conBus', 'conProd', alElegir);
+    ajustarCantidades(f, 'con', null);
+
+    /** El código escaneado no está en el catálogo: ofrece registrarlo aquí mismo. */
+    function noExiste(codigo) {
+      if (!vigente(gen)) return;
+      var caja = document.getElementById('conNuevo');
+      if (!registrar) {
+        caja.innerHTML = '<div class="nota-caja">Ningún producto tiene el código ' + esc(codigo) + '. Pide a quien lleva el catálogo que lo registre.</div>';
+        return;
+      }
+      caja.innerHTML = '<div class="nota-caja">Ningún producto tiene el código <b>' + esc(codigo) + '</b>.' +
+        '<button class="btn" type="button" id="conRegistrar">Registrar producto</button></div>';
+      document.getElementById('conRegistrar').onclick = function () { formularioNuevo(codigo); };
+    }
+
+    function formularioNuevo(codigo) {
+      var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
+      // Va fuera del formulario del conteo (no se puede meter un form dentro de otro).
+      var caja = document.getElementById('conNuevo');
+      caja.innerHTML = '<div class="nota-caja"><h3>Registrar producto</h3>' +
+        '<label>Código de barras</label><input id="cnCodigo" value="' + esc(codigo) + '" readonly>' +
+        '<label for="cnNombre">Nombre</label><input id="cnNombre" maxlength="120">' +
+        '<label for="cnPres">Presentación (opcional)</label><input id="cnPres" maxlength="80" placeholder="Ej. Caja 100 pzas">' +
+        '<div class="fila"><div><label for="cnPiezas">Piezas por caja</label><input id="cnPiezas" type="number" min="1" step="1" inputmode="numeric" value="1"></div>' +
+        '<div><label for="cnLote">Lleva lote y caducidad</label><select id="cnLote">' + opciones(sn, 'SI') + '</select></div></div>' +
+        '<button class="btn" type="button" id="cnGuardar">Guardar y volver al conteo</button>' +
+        '<button class="btn sec" type="button" id="cnCancelar">Cancelar</button></div>';
+      document.getElementById('cnNombre').focus();
+      document.getElementById('cnCancelar').onclick = function () { caja.innerHTML = ''; };
+      document.getElementById('cnGuardar').onclick = function () {
+        var nombre = document.getElementById('cnNombre').value.trim();
+        if (!nombre) return avisar('Escribe el nombre del producto.', true);
+        var b = this; enviando(b, true);
+        llamar('registrarProductoConteo', {
+          codigo_barras: codigo, nombre: nombre, presentacion: document.getElementById('cnPres').value.trim(),
+          piezas_caja: document.getElementById('cnPiezas').value, requiere_lote: document.getElementById('cnLote').value
+        }).then(function (p) {
+          if (!vigente(gen)) return;
+          estado.productos.push(p);
+          estado.productos.sort(function (a, c) { return a.nombre.localeCompare(c.nombre); });
+          var sel = document.getElementById('conProd');
+          sel.innerHTML = opcionesProductos(p.id);
+          sel.value = p.id;
+          document.getElementById('conBus').value = '';
+          alElegir();
+          avisar('Producto registrado: ' + p.nombre + '. Sigue con el conteo.');
+        }).catch(function (e) { enviando(b, false); avisarError(e); });
+      };
+    }
+
+    conEscaner('conEsc', function (codigo) { if (vigente(gen)) elegirPorCodigo('conProd', codigo, alElegir, noExiste); });
+    f.onsubmit = function (ev) {
       ev.preventDefault();
-      var b = ev.target.querySelector('button[type=submit]'); enviando(b, true);
+      var b = f.querySelector('button[type=submit]'); enviando(b, true);
       llamar('registrarConteo', formulario('fCon')).then(function (r) {
+        if (!vigente(gen)) return;
         enviando(b, false);
         avisar(r.sin_cambios ? 'Sin cambios: ya coincidía.' : 'Conteo guardado.');
-        ['lote', 'caducidad', 'nota'].forEach(function (n) { ev.target.querySelector('[name=' + n + ']').value = ''; });
-        ['cant_facturada', 'cant_no_facturada'].forEach(function (n) { ev.target.querySelector('[name=' + n + ']').value = 0; });
-      }).catch(function (e) { enviando(b, false); avisar(e.message, true); });
+        ['lote', 'caducidad', 'nota'].forEach(function (n) { f.querySelector('[name=' + n + ']').value = ''; });
+        limpiarCantidades(f);
+        alElegir();
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
   }
 
   // ---------- ajustes ----------
 
   function vistaAjustes() {
+    var gen = estado.gen;
     var admin = puede('ADMIN');
+    var verUb = puedeP('almacenes', 'VER'), editarUb = puedeP('almacenes', 'EDITAR');
+    var verUs = puedeP('usuarios', 'VER'), editarUs = puedeP('usuarios', 'EDITAR');
+    var rolesAlta = [{ valor: 'VENDEDOR', texto: 'Vendedor' }, { valor: 'ALMACEN', texto: 'Almacén' }, { valor: 'ADMINISTRATIVO', texto: 'Administrativo' }];
+    if (admin) rolesAlta.push({ valor: 'ADMIN', texto: 'Admin' });
     $vista.innerHTML = '<h2>Ajustes</h2>' +
-      '<div class="panel"><h3>Almacenes</h3><ul class="lista" id="ubLista"></ul>' +
-      (admin ? '<form id="fUb"><label>Nueva camioneta</label><input name="nombre" placeholder="Ej. Camioneta 2" required>' +
-        '<label>Vendedor responsable (opcional)</label><select name="responsable_id" id="ubResp"><option value="">Sin asignar</option></select>' +
-        '<button class="btn" type="submit">Agregar camioneta</button></form>' : '') + '</div>' +
-      (admin ? '<div class="panel"><h3>Usuarios</h3><ul class="lista" id="usLista"></ul><form id="fUs">' +
-        '<div class="fila"><div><label>Usuario</label><input name="usuario" required autocapitalize="none"></div><div><label>Nombre</label><input name="nombre" required></div></div>' +
-        '<div class="fila"><div><label>Rol</label><select name="rol"><option value="VENDEDOR">Vendedor</option><option value="ALMACEN">Almacén</option><option value="ADMIN">Admin</option></select></div>' +
-        '<div><label>PIN inicial (6 a 8 dígitos)</label><input name="pin" type="password" inputmode="numeric" required></div></div>' +
-        '<button class="btn" type="submit">Agregar usuario</button></form></div>' +
-        '<div class="panel"><h3>Conectar otro teléfono</h3><p class="sub">Manda este enlace solo a tu equipo, por mensaje directo. Al abrirlo, el teléfono queda conectado al servidor.</p>' +
+      '<div class="panel"><h3>Versión</h3><p id="ajVersion">App: versión ' + esc(VERSION_APP) + (estado.versionServidor ? ' · Servidor: versión ' + esc(estado.versionServidor) : '') + '</p></div>' +
+      (verUb ? '<div class="panel"><h3>Almacenes</h3>' + (editarUb ? '<p class="sub">Toca uno para cambiarlo.</p>' : '') + '<ul class="lista" id="ubLista"></ul>' +
+        (editarUb ? '<button class="btn sec" type="button" id="ubNuevo">Agregar almacén o camioneta</button>' : '') + '<div id="ubForm"></div></div>' : '') +
+      (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona.</p>' +
+        '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista" id="permCambios"></ul></div>' : '') +
+      (verUs ? '<div class="panel"><h3>Usuarios</h3><ul class="lista" id="usLista"><li>Cargando…</li></ul>' +
+        (editarUs ? '<form id="fUs">' +
+          '<div class="fila"><div><label>Usuario</label><input name="usuario" required autocapitalize="none"></div><div><label>Nombre</label><input name="nombre" required></div></div>' +
+          '<div class="fila"><div><label>Perfil</label><select name="rol">' + opciones(rolesAlta, 'VENDEDOR') + '</select></div>' +
+          '<div><label>PIN inicial (6 a 8 dígitos)</label><input name="pin" type="password" inputmode="numeric" required></div></div>' +
+          '<button class="btn" type="submit">Agregar usuario</button></form>' : '') + '</div>' : '') +
+      (admin ? '<div class="panel"><h3>Conectar otro teléfono</h3><p class="sub">Manda este enlace solo a tu equipo, por mensaje directo. Al abrirlo, el teléfono queda conectado al servidor.</p>' +
         '<button class="btn sec" type="button" id="copiarEnlace">Copiar enlace</button><input id="enlaceTel" class="oculto" readonly></div>' +
         '<div class="panel"><h3>Accesos recientes</h3><ul class="lista" id="acLista"><li>Cargando…</li></ul></div>' : '') +
       '<div class="panel"><h3>Cambiar mi PIN</h3><form id="fPin">' +
       '<label>PIN actual</label><input name="pin_actual" type="password" inputmode="numeric" required>' +
       '<label>PIN nuevo (6 a 8 dígitos)</label><input name="pin_nuevo" type="password" inputmode="numeric" required>' +
       '<button class="btn" type="submit">Cambiar PIN</button></form></div>' +
-      '<button class="btn sec" id="salir">Salir</button>';
+      '<button class="btn sec" id="salir" type="button">Salir</button>';
 
-    var usuarios = [];
+    // ----- almacenes -----
+    var vendedores = null;
     function pintarUbicaciones() {
+      if (!verUb || !vigente(gen)) return;
       document.getElementById('ubLista').innerHTML = estado.ubicaciones.map(function (u) {
-        var resp = usuarios.filter(function (x) { return x.id === u.responsable_id; })[0];
-        return '<li><strong>' + esc(u.nombre) + '</strong> <span class="etq">' + esc(u.tipo === 'GENERAL' ? 'General' : 'Camioneta') + '</span>' +
-          (u.activo === 'SI' ? '' : ' <span class="etq">Inactiva</span>') + (resp ? '<div class="sub">Responsable: ' + esc(resp.nombre) + '</div>' : '') + '</li>';
+        return '<li' + (editarUb ? ' class="clic" data-id="' + esc(u.id) + '"' : '') + '><strong>' + esc(u.nombre) + '</strong> <span class="etq">' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</span>' +
+          (u.activo === 'SI' ? '' : ' <span class="etq">Inactivo</span>') + (u.responsable ? '<div class="sub">Responsable: ' + esc(u.responsable) + '</div>' : '') + '</li>';
       }).join('');
+      Array.prototype.forEach.call(document.querySelectorAll('#ubLista li[data-id]'), function (li) {
+        li.onclick = function () { formUbicacion(li.dataset.id); };
+      });
+    }
+    function conVendedores(listo) {
+      if (vendedores) return listo();
+      llamar('vendedores').then(function (r) { vendedores = r; if (vigente(gen)) listo(); }, function () { vendedores = []; if (vigente(gen)) listo(); });
+    }
+    /** Alta o edición de un almacén: nombre, vendedor responsable (camionetas) y activo. */
+    function formUbicacion(id) {
+      var u = estado.ubicaciones.filter(function (x) { return x.id === id; })[0] || { tipo: 'CAMIONETA', nombre: '', responsable_id: '', activo: 'SI' };
+      conVendedores(function () {
+        var tipos = [{ valor: 'CAMIONETA', texto: 'Camioneta' }, { valor: 'FIJO', texto: 'Almacén fijo' }];
+        var puedeDesactivar = puedeP('borrar', 'EDITAR') && u.tipo !== 'GENERAL';
+        document.getElementById('ubForm').innerHTML = '<form id="fUb" class="sub-panel"><h3>' + (id ? 'Editar ' + esc(u.nombre) : 'Nuevo almacén') + '</h3>' +
+          '<input type="hidden" name="id" value="' + esc(u.id || '') + '">' +
+          (id ? '<input type="hidden" name="tipo" value="' + esc(u.tipo) + '"><p class="sub">Tipo: ' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</p>'
+            : '<label for="ubTipo">Tipo</label><select id="ubTipo" name="tipo">' + opciones(tipos, 'CAMIONETA') + '</select>') +
+          '<label for="ubNombre">Nombre</label><input id="ubNombre" name="nombre" required maxlength="60" value="' + esc(u.nombre) + '" placeholder="Ej. Camioneta 3 o Bodega norte">' +
+          '<div id="ubRespCaja"><label for="ubResp">Vendedor responsable</label><select id="ubResp" name="responsable_id"><option value="">Sin asignar</option>' +
+          opciones(vendedores.map(function (v) { return { valor: v.id, texto: v.nombre }; }), u.responsable_id) + '</select></div>' +
+          (id && (puedeDesactivar || u.activo !== 'SI') ? '<label for="ubActivo">Activo</label><select id="ubActivo" name="activo"' + (puedeDesactivar ? '' : ' disabled') + '>' +
+            opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No (desactivar)' }], u.activo) + '</select><p class="sub">Solo se desactiva si ya no tiene existencias.</p>' : '') +
+          '<button class="btn" type="submit">Guardar</button><button class="btn sec" type="button" id="ubCancelar">Cancelar</button></form>';
+        var f = document.getElementById('fUb');
+        function tipoActual() { return id ? u.tipo : document.getElementById('ubTipo').value; }
+        function mostrarResp() { document.getElementById('ubRespCaja').classList.toggle('oculto', tipoActual() !== 'CAMIONETA'); }
+        if (!id) document.getElementById('ubTipo').onchange = mostrarResp;
+        mostrarResp();
+        document.getElementById('ubCancelar').onclick = function () { document.getElementById('ubForm').innerHTML = ''; };
+        f.onsubmit = function (ev) {
+          ev.preventDefault();
+          var d = formulario('fUb');
+          if (d.tipo !== 'CAMIONETA') d.responsable_id = '';
+          if (!d.id) delete d.id;
+          var b = f.querySelector('button[type=submit]'); enviando(b, true);
+          llamar('guardarUbicacion', d).then(function () { avisar(id ? 'Almacén guardado.' : 'Almacén agregado.'); return cargarBase(); })
+            .then(function () { if (vigente(gen)) ir('ajustes'); }).catch(function (e) { enviando(b, false); avisarError(e); });
+        };
+        f.scrollIntoView && f.scrollIntoView({ block: 'nearest' });
+      });
     }
     pintarUbicaciones();
+    if (editarUb) document.getElementById('ubNuevo').onclick = function () { formUbicacion(''); };
+
+    // ----- permisos (solo admin) -----
+    function pintarPermisos(d) {
+      if (!vigente(gen)) return;
+      var html = '<div class="tabla-scroll"><table class="permisos"><tr><th>Acción</th>' + d.roles.map(function (r) { return '<th>' + esc(r.texto) + '</th>'; }).join('') + '</tr>' +
+        d.acciones.map(function (a) {
+          return '<tr><td>' + esc(a.texto) + '</td>' + d.roles.map(function (r) {
+            var actual = d.matriz[r.rol][a.clave];
+            return '<td><select class="perm-sel nivel-' + esc(actual) + '" data-rol="' + esc(r.rol) + '" data-accion="' + esc(a.clave) + '" aria-label="' + esc(r.texto + ': ' + a.texto) + '">' +
+              opciones(a.niveles.map(function (n) { return { valor: n.nivel, texto: n.texto }; }), actual) + '</select></td>';
+          }).join('') + '</tr>';
+        }).join('') + '</table></div>';
+      document.getElementById('permTabla').innerHTML = html;
+      var nombres = {};
+      d.roles.forEach(function (r) { nombres[r.rol] = r.texto; });
+      var acciones = {};
+      d.acciones.forEach(function (a) { acciones[a.clave] = a.texto; });
+      var niveles = { NADA: 'Nada', VER: 'Ver', EDITAR: 'Editar' };
+      document.getElementById('permCambios').innerHTML = d.cambios.length ? d.cambios.map(function (c) {
+        return '<li><strong>' + esc(nombres[c.rol] || c.rol) + '</strong>: ' + esc(acciones[c.accion] || c.accion) + '<div class="sub">' + esc(niveles[c.antes] || c.antes) + ' → ' + esc(niveles[c.despues] || c.despues) +
+          ' · ' + esc(c.quien) + ' · ' + esc(fechaHora(c.fecha)) + '</div></li>';
+      }).join('') : '<li>Sin cambios todavía.</li>';
+      Array.prototype.forEach.call(document.querySelectorAll('#permTabla select'), function (sel) {
+        sel.onchange = function () {
+          sel.disabled = true;
+          llamar('guardarPermiso', { rol: sel.dataset.rol, accion: sel.dataset.accion, nivel: sel.value }).then(function () {
+            avisar('Permiso guardado.');
+            return llamar('listarPermisos');
+          }).then(pintarPermisos).catch(function (e) { avisarError(e); if (vigente(gen)) llamar('listarPermisos').then(pintarPermisos).catch(function () {}); });
+        };
+      });
+    }
 
     if (admin) {
-      llamar('listarUsuarios').then(function (r) {
-        usuarios = r;
-        document.getElementById('usLista').innerHTML = r.map(function (u) {
-          return '<li><strong>' + esc(u.nombre) + '</strong> <span class="sub">' + esc(u.usuario) + '</span> <span class="etq">' + esc(u.rol) + '</span>' + (u.activo === 'SI' ? '' : ' <span class="etq">Inactivo</span>') + '</li>';
-        }).join('');
-        document.getElementById('ubResp').innerHTML = '<option value="">Sin asignar</option>' + opciones(r.filter(function (u) { return u.rol === 'VENDEDOR' && u.activo === 'SI'; }).map(function (u) { return { valor: u.id, texto: u.nombre }; }), '');
-        pintarUbicaciones();
-      }).catch(function (e) { avisar(e.message, true); });
+      llamar('listarPermisos').then(pintarPermisos).catch(function (e) { if (vigente(gen)) { document.getElementById('permTabla').textContent = errorTexto(e); } });
 
       llamar('listarAccesos').then(function (r) {
+        if (!vigente(gen)) return;
         var nombres = { entrada: 'Entró', fallo: 'PIN incorrecto', permiso_negado: 'Sin permiso', pausa_global: 'Entrada en pausa' };
         document.getElementById('acLista').innerHTML = r.length ? r.slice(0, 30).map(function (x) {
-          return '<li><strong>' + esc(nombres[x.resultado] || x.resultado) + '</strong> <span class="sub">' + esc(x.usuario) + ' · ' + esc(String(x.fecha).replace('T', ' ')) + '</span>' +
+          return '<li><strong>' + esc(nombres[x.resultado] || x.resultado) + '</strong> <span class="sub">' + esc(x.usuario) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
             (x.detalle ? '<div class="sub">' + esc(x.detalle) + '</div>' : '') + '</li>';
         }).join('') : '<li>Sin accesos todavía.</li>';
-      }).catch(function (e) { avisar(e.message, true); });
+      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
 
       document.getElementById('copiarEnlace').onclick = function () {
         var enlace = location.origin + location.pathname + '#api=' + estado.api;
         var caja = document.getElementById('enlaceTel');
-        function mostrar() { caja.value = enlace; caja.classList.remove('oculto'); caja.select(); avisar('Copia el enlace de la caja.'); }
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(enlace).then(function () { avisar('Enlace copiado.'); }, mostrar);
-        else mostrar();
+        function mostrarCaja() { caja.value = enlace; caja.classList.remove('oculto'); caja.select(); avisar('Copia el enlace de la caja.'); }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(enlace).then(function () { avisar('Enlace copiado.'); }, mostrarCaja);
+        else mostrarCaja();
       };
+    }
 
-      document.getElementById('fUb').onsubmit = function (ev) {
+    if (verUs) {
+      llamar('listarUsuarios').then(function (r) {
+        if (!vigente(gen)) return;
+        document.getElementById('usLista').innerHTML = r.map(function (u) {
+          return '<li><strong>' + esc(u.nombre) + '</strong> <span class="sub">' + esc(u.usuario) + '</span> <span class="etq">' + esc(NOMBRE_ROL[u.rol] || u.rol) + '</span>' + (u.activo === 'SI' ? '' : ' <span class="etq">Inactivo</span>') + '</li>';
+        }).join('');
+      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
+      if (editarUs) document.getElementById('fUs').onsubmit = function (ev) {
         ev.preventDefault();
-        var d = formulario('fUb'); d.tipo = 'CAMIONETA';
         var b = ev.target.querySelector('button'); enviando(b, true);
-        llamar('guardarUbicacion', d).then(function () { avisar('Camioneta agregada.'); return cargarBase(); })
-          .then(function () { ir('ajustes'); }).catch(function (e) { enviando(b, false); avisar(e.message, true); });
-      };
-      document.getElementById('fUs').onsubmit = function (ev) {
-        ev.preventDefault();
-        var b = ev.target.querySelector('button'); enviando(b, true);
-        llamar('guardarUsuario', formulario('fUs')).then(function () { avisar('Usuario agregado.'); ir('ajustes'); })
-          .catch(function (e) { enviando(b, false); avisar(e.message, true); });
+        llamar('guardarUsuario', formulario('fUs')).then(function () { avisar('Usuario agregado.'); if (vigente(gen)) ir('ajustes'); })
+          .catch(function (e) { enviando(b, false); avisarError(e); });
       };
     }
 
@@ -757,7 +1153,7 @@
       ev.preventDefault();
       var b = ev.target.querySelector('button'); enviando(b, true);
       cambiarPin('fPin', function () { enviando(b, false); ev.target.reset(); avisar('PIN cambiado. Se cerró tu sesión en otros teléfonos.'); })
-        .catch(function (e) { enviando(b, false); avisar(e.message, true); });
+        .catch(function (e) { enviando(b, false); avisarError(e); });
     };
     document.getElementById('salir').onclick = function () { salir(false); };
   }
@@ -770,7 +1166,7 @@
       estado.token = s.token; estado.caduca = s.caduca; estado.usuario = s.usuario;
       // Con señal se confirma la sesión; sin señal se entra con los últimos datos guardados.
       llamar('sesion').then(function (u) { estado.usuario = u; guardarSesion(); iniciar(); })
-        .catch(function (e) { if (estado.sinSenal && estado.token) iniciar(); else if (!estado.token) avisar(e.message, true); else salir(true); });
+        .catch(function (e) { if (estado.sinSenal && estado.token) iniciar(); else if (!estado.token) avisarError(e); else salir(true); });
     } else {
       if (s) borrarDatosLocales();
       pantallaLogin();
@@ -799,7 +1195,53 @@
   window.addEventListener('online', function () { marcarSenal(false); });
   window.addEventListener('offline', function () { marcarSenal(true); });
 
+  // ---------- versión nueva ----------
+  //
+  // Cuando llega una versión nueva de la pantalla se avisa arriba: "Actualizando a la versión N…"
+  // y al terminar "Listo: ya tienes la versión N." (la versión se recuerda en este teléfono).
+
+  function franjaVersion(texto, listo) {
+    var el = document.getElementById('actualiza');
+    if (!el) return;
+    el.textContent = texto;
+    el.classList.remove('oculto');
+    el.classList.toggle('listo', !!listo);
+    clearTimeout(franjaVersion.reloj);
+    if (listo) franjaVersion.reloj = setTimeout(function () { el.classList.add('oculto'); }, 5000);
+  }
+
+  /** ¿Hay algo escrito a medias? Entonces no se recarga sola la pantalla. */
+  function escribiendo() {
+    var a = document.activeElement;
+    return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.id !== 'escCodigo';
+  }
+
+  var versionAnterior = leer('jea_version');
+  // Un teléfono que ya usaba la app (versión 2 no guardaba su número) también ve el aviso.
+  if (versionAnterior !== VERSION_APP && (versionAnterior || leer('jea_api'))) {
+    franjaVersion('Actualizando a la versión ' + VERSION_APP + '…');
+    setTimeout(function () { franjaVersion('Listo: ya tienes la versión ' + VERSION_APP + '.', true); }, 1500);
+  }
+  escribir('jea_version', VERSION_APP);
+  pintarPie();
+
   if ('serviceWorker' in navigator) {
+    var habiaControl = !!navigator.serviceWorker.controller;
+    var recargando = false;
+    navigator.serviceWorker.addEventListener('message', function (ev) {
+      var d = ev.data || {};
+      if (d.tipo === 'actualizando' && /^[0-9.]{1,10}$/.test(String(d.version || '')) && String(d.version) !== VERSION_APP) {
+        franjaVersion('Actualizando a la versión ' + d.version + '…');
+      }
+    });
+    // La versión nueva ya tomó el control: se recarga para usarla (si no estás escribiendo).
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!habiaControl || recargando) return;
+      function recargar() { recargando = true; location.reload(); }
+      if (!escribiendo()) return recargar();
+      franjaVersion('Hay una versión nueva. Toca aquí para usarla.');
+      document.getElementById('actualiza').onclick = recargar;
+    });
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 })();
