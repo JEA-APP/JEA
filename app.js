@@ -23,16 +23,19 @@
 
   var CONFIG = window.JEA_CONFIG || {};
   var FORMATO_URL = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,120}\/exec$/;
-  var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, existenciasTodas: true, historialLote: true, listarLotes: true };
+  var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, existenciasTodas: true, historialLote: true, listarLotes: true, listarMinimos: true };
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '4';
+  var VERSION_APP = '5';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
   var estado = { api: null, token: null, caduca: 0, usuario: null, productos: [], ubicaciones: [], permisos: null, versionServidor: '',
     vista: 'existencias', sinSenal: false, listo: false, gen: 0, lotes: {},
+    // verComo: { rol, vendedor_id, nombre } cuando el administrador ve la app como otro perfil ("Ver como").
+    // categorias: [{ id, nombre, abrev, activo }]; minimos: { producto_id: [pieza, caja] } para quien vende.
+    verComo: null, categorias: [], minimos: null,
     // ex: existencias en memoria ({ fecha (ms), datos del servidor }); repintar: lo que la pantalla actual hace cuando llegan datos nuevos.
     ex: null, repintar: null, indiceProductos: null };
   var $vista = document.getElementById('vista');
@@ -62,8 +65,25 @@
   }
 
   function claveCache(accion, datos) {
-    return 'jea_cache:' + (estado.usuario ? estado.usuario.id : '') + ':' + accion + ':' + JSON.stringify(datos || {});
+    return 'jea_cache:' + (estado.usuario ? estado.usuario.id : '') + (estado.verComo ? '@' + textoVerComo() : '') + ':' + accion + ':' + JSON.stringify(datos || {});
   }
+
+  // ---------- "Ver como" (solo el administrador) ----------
+  //
+  // El administrador elige un perfil y la app se comporta como ese perfil: el servidor
+  // aplica los permisos de ese perfil (nunca más de los del administrador). Lo que se
+  // guarda queda a nombre del administrador, con la marca del perfil que estaba viendo.
+
+  /** Lo que se manda al servidor: 'ALMACEN', 'ADMINISTRATIVO', 'VENDEDOR' o 'VENDEDOR:<id>'. */
+  function textoVerComo() {
+    var v = estado.verComo;
+    if (!v) return '';
+    return v.rol + (v.vendedor_id ? ':' + v.vendedor_id : '');
+  }
+  function claveVerComo() { return 'jea_vercomo:' + (estado.usuario ? estado.usuario.id : ''); }
+  /** Perfil con el que se ve la app ahora (el real, o el de "Ver como"). */
+  function rolEf() { return estado.verComo ? estado.verComo.rol : (estado.usuario ? estado.usuario.rol : ''); }
+  function esAdminReal() { return !!estado.usuario && estado.usuario.rol === 'ADMIN'; }
 
   function marcarSenal(sin) {
     estado.sinSenal = sin;
@@ -79,7 +99,7 @@
       method: 'POST',
       // text/plain evita la consulta previa de CORS, que Apps Script no contesta.
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ accion: accion, datos: datos, token: estado.token }),
+      body: JSON.stringify(estado.verComo && accion !== 'login' ? { accion: accion, datos: datos, token: estado.token, ver_como: textoVerComo() } : { accion: accion, datos: datos, token: estado.token }),
       credentials: 'omit',
       cache: 'no-store',
       redirect: 'follow',
@@ -96,6 +116,8 @@
         return r.data;
       }
       if (r && r.codigo === 'SESION' && accion !== 'login') salir(true);
+      // "Ver como" ya no se puede usar (ya no eres administrador o ese vendedor ya no existe): se vuelve a tu perfil.
+      if (r && estado.verComo && /Ver como|vendedor elegido/i.test(r.error || '')) { setTimeout(function () { cambiarVerComo(null); }, 0); }
       if (r && r.codigo === 'CAMBIAR_PIN') pantallaCambiarPin();
       throw Object.assign(new Error((r && r.error) || 'Error desconocido.'), { servidor: true, codigo: r && r.codigo, actual: r && r.actual });
     }, function () {
@@ -142,24 +164,25 @@
   /** Borra todo lo guardado en este teléfono menos la dirección del servidor. */
   function borrarDatosLocales() {
     try {
-      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('jea_cache:') === 0 || k.indexOf('jea_borrador:') === 0 || k === 'jea_sesion') localStorage.removeItem(k); });
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('jea_cache:') === 0 || k.indexOf('jea_borrador:') === 0 || k.indexOf('jea_vercomo:') === 0 || k === 'jea_sesion') localStorage.removeItem(k); });
     } catch (e) {}
   }
 
-  function puede(roles) { return estado.usuario && roles.split(',').indexOf(estado.usuario.rol) >= 0; }
+  function puede(roles) { return !!estado.usuario && roles.split(',').indexOf(rolEf()) >= 0; }
 
   // Permisos del perfil (los manda el servidor). Si un servidor viejo no los manda, se usan los de siempre.
   var NIVEL = { NADA: 0, VER: 1, EDITAR: 2 };
   var PERMISOS_INICIO = {
-    ALMACEN: { productos: 'EDITAR', registrar_conteo: 'EDITAR', mover: 'EDITAR', contar: 'EDITAR', entradas: 'EDITAR', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
-    VENDEDOR: { productos: 'VER', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'NADA', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
-    ADMINISTRATIVO: { productos: 'EDITAR', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'EDITAR', costos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' }
+    ALMACEN: { productos: 'EDITAR', registrar_conteo: 'EDITAR', mover: 'EDITAR', contar: 'EDITAR', entradas: 'EDITAR', costos: 'NADA', minimos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    VENDEDOR: { productos: 'VER', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'NADA', costos: 'NADA', minimos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    ADMINISTRATIVO: { productos: 'EDITAR', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'EDITAR', costos: 'VER', minimos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' }
   };
   /** ¿El usuario tiene al menos `minimo` (VER o EDITAR) en `accion`? Solo para mostrar u ocultar: el servidor decide. */
   function puedeP(accion, minimo) {
     if (!estado.usuario) return false;
-    if (estado.usuario.rol === 'ADMIN') return true;
-    var tabla = estado.permisos || PERMISOS_INICIO[estado.usuario.rol] || {};
+    var rol = rolEf();
+    if (rol === 'ADMIN') return true;
+    var tabla = estado.permisos || PERMISOS_INICIO[rol] || {};
     return (NIVEL[tabla[accion]] || 0) >= NIVEL[minimo || 'VER'];
   }
 
@@ -289,6 +312,9 @@
     estado.versionServidor = r.version || '';
     // El servidor confirma quién eres (si cambió tu perfil o tu nombre, se actualiza aquí).
     if (r.usuario && estado.usuario && r.usuario.id === estado.usuario.id) { estado.usuario = r.usuario; guardarSesion(); }
+    if (Array.isArray(r.categorias)) estado.categorias = r.categorias;
+    // El servidor no reconoce "Ver como" (servidor anterior o ya no eres administrador): se quita.
+    if (estado.verComo && (!esAdminReal() || ('ver_como' in r && !r.ver_como))) { estado.verComo = null; escribir(claveVerComo(), null); pintarVerComo(); }
   }
 
   function usarListas(productos, ubicaciones) {
@@ -546,8 +572,9 @@
       '<div class="fila"><button type="button" class="btn sec" id="ventanaSeguir">Seguir editando</button>' +
       '<button type="button" class="btn peligro" id="ventanaDescartar">Descartar</button></div></div></div>';
     document.body.appendChild(cont);
-    ventanaActual = { el: cont, op: op };
-    history.pushState(Object.assign({}, history.state, { modal: true, escaner: false, n: nivel() + 1 }), '');
+    ventanaActual = { el: cont, op: op, n: nivel() + 1 };
+    history.pushState(Object.assign({}, history.state, { modal: true, escaner: false, n: ventanaActual.n }), '');
+    ajustarAlTeclado();
     // Tocar afuera de la caja la cierra.
     cont.addEventListener('click', function (ev) { if (ev.target === cont) pedirCerrar(false); });
     document.getElementById('ventanaX').onclick = function () { pedirCerrar(false); };
@@ -566,13 +593,49 @@
     if (!v) return;
     if (!v.el.isConnected) { cerrarVentanaUI(); return; }
     if (v.op.hayCambios && v.op.hayCambios()) {
-      // Atrás ya quitó el paso del historial: se vuelve a poner mientras decide.
-      if (desdeAtras) history.pushState(Object.assign({}, history.state, { modal: true, n: nivel() + 1 }), '');
-      document.getElementById('ventanaPregunta').classList.remove('oculto');
+      var pregunta = document.getElementById('ventanaPregunta');
+      if (desdeAtras) {
+        // Atrás ya quitó el paso de la ventana: se regresa a él (hacia adelante, sin crear pasos nuevos;
+        // un paso nuevo sin tocar la pantalla Chrome lo salta y el siguiente Atrás sacaba de la app).
+        volverAVentana(v);
+        // Atrás con "¿Descartar cambios?" abierto: solo se cierra el aviso y sigues editando.
+        if (!pregunta.classList.contains('oculto')) { pregunta.classList.add('oculto'); return; }
+      }
+      pregunta.classList.remove('oculto');
       return;
     }
     if (v.op.alDescartar) v.op.alDescartar();
     cerrarVentana(desdeAtras);
+  }
+
+  /** Regresa al paso del historial de la ventana abierta después de un Atrás. */
+  function volverAVentana(v) {
+    var paso = v.n - nivel();
+    if (paso <= 0) return;
+    ignorarPop++;
+    history.go(paso);
+    // Si el navegador no pudo ir hacia adelante, se pone el paso otra vez (como antes).
+    setTimeout(function () {
+      if (ventanaActual !== v || nivel() >= v.n) return;
+      if (ignorarPop > 0) ignorarPop--;
+      history.pushState(Object.assign({}, history.state, { modal: true, escaner: false, n: v.n }), '');
+    }, 600);
+  }
+
+  /** Con el teclado abierto, la ventana se acomoda al espacio que queda visible. */
+  function ajustarAlTeclado() {
+    var vv = window.visualViewport;
+    var raiz = document.documentElement;
+    if (!vv) return;
+    raiz.style.setProperty('--alto-visible', Math.round(vv.height) + 'px');
+    if (!ajustarAlTeclado.puesto) {
+      ajustarAlTeclado.puesto = true;
+      vv.addEventListener('resize', function () {
+        raiz.style.setProperty('--alto-visible', Math.round(vv.height) + 'px');
+        var activo = document.activeElement;
+        if (ventanaActual && activo && ventanaActual.el.contains(activo) && activo.scrollIntoView) activo.scrollIntoView({ block: 'center' });
+      });
+    }
   }
 
   /** Cierra la ventana (después de guardar o de descartar). */
@@ -626,7 +689,14 @@
   function ponerValores(f, valores) {
     Object.keys(valores || {}).forEach(function (k) {
       var el = f.elements.namedItem ? f.elements.namedItem(k) : f.querySelector('[name="' + k + '"]');
-      if (el && el.type !== 'hidden' && !el.disabled && !el.readOnly) el.value = valores[k];
+      if (!el || el.type === 'hidden' || el.disabled || el.readOnly) return;
+      // Una lista que no tiene ese valor (por ejemplo, una categoría que ya no está) lo agrega para no perderlo.
+      if (el.tagName === 'SELECT' && valores[k] !== '' && !Array.prototype.some.call(el.options, function (o) { return o.value === String(valores[k]); })) {
+        var o = document.createElement('option');
+        o.value = String(valores[k]); o.textContent = String(valores[k]) + ' (no está en la lista)';
+        el.appendChild(o);
+      }
+      el.value = valores[k];
     });
   }
 
@@ -786,7 +856,8 @@
     if (estado.token && !silencioso) llamar('logout').catch(function () {});
     estado.ex = null; estado.repintar = null; exPedido = null; estado.gen++;
     cerrarVentanaUI();
-    estado.token = null; estado.usuario = null; estado.caduca = 0; estado.listo = false;
+    estado.token = null; estado.usuario = null; estado.caduca = 0; estado.listo = false; estado.verComo = null;
+    pintarVerComo();
     if (escaner.abierto) cerrarEscaner(false);
     borrarDatosLocales();
     pantallaLogin();
@@ -807,11 +878,52 @@
     if (pie) pie.textContent = 'JEA · versión ' + VERSION_APP;
   }
 
+  /** Nombre del perfil que se está viendo ("Vendedor · Juan" en "Ver como"). */
+  function nombreVerComo() {
+    var v = estado.verComo;
+    if (!v) return '';
+    return (NOMBRE_ROL[v.rol] || v.rol) + (v.nombre ? ' · ' + v.nombre : (v.rol === 'VENDEDOR' ? ' sin camioneta' : ''));
+  }
+
+  /** Franja fija "Viendo como …  [Volver a Admin]" mientras dura "Ver como". */
+  function pintarVerComo() {
+    var f = document.getElementById('verComoFranja');
+    if (!estado.verComo || !estado.usuario) { if (f) f.parentNode.removeChild(f); return; }
+    if (!f) {
+      f = document.createElement('div');
+      f.id = 'verComoFranja';
+      f.className = 'ver-como';
+      f.setAttribute('role', 'status');
+      var menu = document.getElementById('menu');
+      menu.parentNode.insertBefore(f, menu);
+    }
+    f.innerHTML = '<span>Viendo como <strong>' + esc(nombreVerComo()) + '</strong></span><button type="button" id="verComoSalir">Volver a Admin</button>';
+    document.getElementById('verComoSalir').onclick = function () { cambiarVerComo(null); };
+  }
+
+  /** Entra o sale de "Ver como" y vuelve a cargar la app con ese perfil. v: { rol, vendedor_id, nombre } o null. */
+  function cambiarVerComo(v) {
+    if (v && !esAdminReal()) return;
+    estado.verComo = v || null;
+    escribir(claveVerComo(), estado.verComo);
+    estado.permisos = null; estado.ex = null; estado.minimos = null; estado.lotes = {}; estado.indiceProductos = null;
+    exPedido = null; estado.gen++;
+    cerrarVentanaUI();
+    pintarVerComo();
+    avisar(v ? 'Ahora ves la app como ' + nombreVerComo() + '.' : 'Volviste a tu perfil de administrador.');
+    iniciar();
+  }
+
   function iniciar() {
     estado.listo = false;
     if (estado.usuario.debe_cambiar === 'SI') return pantallaCambiarPin();
+    // "Ver como" se recuerda en este teléfono (solo si eres administrador).
+    estado.verComo = esAdminReal() ? leer(claveVerComo()) : null;
+    if (estado.verComo && !/^(ALMACEN|VENDEDOR|ADMINISTRATIVO)$/.test(estado.verComo.rol || '')) estado.verComo = null;
+    pintarVerComo();
     function arriba() {
-      document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (NOMBRE_ROL[estado.usuario.rol] || estado.usuario.rol);
+      var rol = rolEf();
+      document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (estado.verComo ? 'viendo como ' : '') + (NOMBRE_ROL[rol] || rol);
       document.getElementById('menu').classList.remove('oculto');
       pintarMenu();
     }
@@ -1062,14 +1174,15 @@
     st = st || {};
     var gen = estado.gen;
     var tramo = TRAMOS.some(function (t) { return t.id === st.tramo; }) ? st.tramo : 'todos';
-    var conResurtir = estado.usuario && estado.usuario.rol !== 'VENDEDOR';
+    var conResurtir = !!estado.usuario && rolEf() !== 'VENDEDOR';
     var verResurtir = !!st.resurtir;
     $vista.innerHTML =
       '<h2>Existencias</h2><div id="exEstado" class="sub estado-datos" role="status"></div><div id="exPend"></div><div class="panel">' +
       buscador('exBus', 'exEsc', st.q) +
       '<label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select>' +
       '<div id="exTramos" class="tramos" role="group" aria-label="Filtrar por caducidad"></div></div>' +
-      (conResurtir ? '<div id="exResurtir"></div>' : '') +
+      (conResurtir ? '<section id="exResurtir" aria-label="Por resurtir"></section>' : '') +
+      '<h3 id="exTitulo" class="ex-titulo oculto">Existencias por lote</h3>' +
       '<ul id="exLista" class="lista"><li>Cargando…</li></ul><div id="exMas"></div>';
 
     function pintarEstado() {
@@ -1088,11 +1201,16 @@
       var caja = document.getElementById('exResurtir');
       if (!caja) return;
       var lista = porResurtir();
-      if (!lista.length) { caja.innerHTML = ''; return; }
-      caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">Por resurtir <b>' + lista.length + '</b></button>' +
-        (verResurtir ? '<div class="panel caja-desliza"><p class="sub">Productos que ya llegaron a su existencia mínima (sumando almacenes y camionetas).</p><ul class="lista" id="exResLista">' + lista.map(function (x) {
+      var titulo = document.getElementById('exTitulo');
+      if (titulo) titulo.classList.toggle('oculto', !lista.length);
+      if (!lista.length) { caja.innerHTML = ''; caja.className = ''; return; }
+      // Apartado propio en naranja, con contador: no se confunde con la lista de Existencias.
+      caja.className = 'resurtir-sec';
+      caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">' +
+        '<span>⚠ Por resurtir</span> <span class="contador">' + lista.length + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
+        (verResurtir ? '<div class="caja-desliza"><ul class="lista" id="exResLista">' + lista.map(function (x) {
           return '<li><strong>' + esc(x.p.nombre) + '</strong> <span class="sub">' + esc(x.p.sku) + '</span><div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, x.p) + '</b></span><span>Mínimo: <b>' + cantidadTexto(x.min, x.p) + '</b></span></div></li>';
-        }).join('') + '</ul></div>' : '');
+        }).join('') + '</ul></div><p class="sub">Ya llegaron a su existencia mínima (sumando almacenes y camionetas).</p>' : '');
       document.getElementById('exResBtn').onclick = function () { verResurtir = !verResurtir; recordar({ resurtir: verResurtir }); pintarResurtir(); };
     }
 
@@ -1220,47 +1338,144 @@
 
   // ---------- catálogo ----------
 
+  // Unidades de la lista (igual que el servidor). Lo de versiones anteriores (PZA, CAJA…) se lleva a la lista.
+  var UNIDADES = ['pieza', 'caja', 'paquete', 'frasco', 'sobre', 'rollo', 'ampolleta', 'par', 'litro', 'mililitro'];
+  var UNIDADES_VIEJAS = { PZA: 'pieza', PZ: 'pieza', PIEZA: 'pieza', PIEZAS: 'pieza', CAJA: 'caja', CJ: 'caja', PAQUETE: 'paquete', PAQ: 'paquete',
+    FRASCO: 'frasco', SOBRE: 'sobre', ROLLO: 'rollo', AMPOLLETA: 'ampolleta', AMP: 'ampolleta', PAR: 'par', LITRO: 'litro', LT: 'litro', L: 'litro',
+    MILILITRO: 'mililitro', ML: 'mililitro' };
+  function unidadDeLista(u) {
+    var s = String(u || '').trim();
+    if (!s) return 'pieza';
+    if (UNIDADES.indexOf(s.toLowerCase()) >= 0) return s.toLowerCase();
+    return UNIDADES_VIEJAS[s.toUpperCase()] || 'pieza';
+  }
+  // Días que un producto se marca "Precio actualizado" después de un cambio de precio.
+  var DIAS_PRECIO_ACTUALIZADO = 7;
+
+  function precioReciente(p) {
+    var t = p && p.precio_actualizado ? new Date(String(p.precio_actualizado)).getTime() : NaN;
+    return !isNaN(t) && Date.now() - t < DIAS_PRECIO_ACTUALIZADO * 86400000;
+  }
+
+  function categoriasActivas() {
+    return (estado.categorias || []).filter(function (c) { return c.activo !== 'NO'; })
+      .slice().sort(function (a, b) { return String(a.nombre).localeCompare(String(b.nombre)); });
+  }
+
+  /** Abreviatura de la categoría para la clave (GEN si no tiene). */
+  function abrevCategoria(nombre) {
+    var c = (estado.categorias || []).filter(function (x) { return x.nombre === nombre; })[0];
+    return c ? c.abrev : 'GEN';
+  }
+
+  /** La clave que se generará al guardar: JEA + abreviatura + consecutivo (el servidor la confirma). */
+  function claveSiguiente(abrev) {
+    var re = new RegExp('^JEA-' + abrev + '-(\\d+)$'), max = 0;
+    estado.productos.forEach(function (p) { var m = re.exec(String(p.sku || '').trim().toUpperCase()); if (m) max = Math.max(max, Number(m[1])); });
+    var n = String(max + 1);
+    while (n.length < 4) n = '0' + n;
+    return 'JEA-' + abrev + '-' + n;
+  }
+
+  /** Costo + margen = precio mínimo (hacia arriba al centavo), igual que el servidor. */
+  function minimoSugerido(costo, margen, pc) {
+    costo = Number(costo) || 0;
+    var m = Number(margen) || 0;
+    pc = Math.max(1, Math.floor(Number(pc) || 1));
+    if (costo <= 0) return null;
+    function arriba(x) { return Math.ceil(Math.round(x * 1000000) / 10000) / 100; }
+    return { pieza: arriba(costo * (1 + m / 100)), caja: pc > 1 ? arriba(costo * pc * (1 + m / 100)) : 0 };
+  }
+
+  /** Precios mínimos para quien vende (sin costos). Se guardan para verlos sin señal. */
+  function cargarMinimos() {
+    if (!puedeP('minimos', 'VER') && !puedeP('costos', 'VER')) return Promise.resolve(null);
+    return llamar('listarMinimos').then(function (r) { estado.minimos = (r && r.minimos) || {}; return estado.minimos; }, function () {
+      var g = leer(claveCache('listarMinimos', {}));
+      estado.minimos = g && g.data ? g.data.minimos || {} : estado.minimos;
+      return estado.minimos;
+    });
+  }
+
   function vistaCatalogo(st) {
     st = st || {};
     var gen = estado.gen;
     var editar = puedeP('productos', 'EDITAR');
+    var verMinimos = puedeP('minimos', 'VER') || puedeP('costos', 'VER');
+    var soloActualizados = !!st.actualizados;
+    // Código escaneado que no es de ningún producto: "Agregar producto" lo pone solo.
+    var codigoNuevo = '';
     $vista.innerHTML = '<h2>Catálogo</h2>' +
-      '<div class="panel">' + buscador('catBus', 'catEsc', st.q) + '</div>' +
+      '<div class="panel">' + buscador('catBus', 'catEsc', st.q) + '<div id="catChips" class="chips"></div><div id="catNuevoCod"></div></div>' +
       (editar ? '<button class="btn" id="nuevoP" type="button">Agregar producto</button>' : '') +
       '<ul id="catLista" class="lista"></ul><div id="catMas"></div>';
+    function pintarChips() {
+      var n = estado.productos.filter(function (p) { return p.activo === 'SI' && precioReciente(p); }).length;
+      var caja = document.getElementById('catChips');
+      if (!n) { soloActualizados = false; caja.innerHTML = ''; return; }
+      caja.innerHTML = '<button type="button" class="chip' + (soloActualizados ? ' activo' : '') + '" id="catActualizados" aria-pressed="' + soloActualizados + '">Precio actualizado <b>' + n + '</b></button>';
+      document.getElementById('catActualizados').onclick = function () { soloActualizados = !soloActualizados; recordar({ actualizados: soloActualizados }); pintar(); };
+    }
+    function pintarNuevoCodigo() {
+      var caja = document.getElementById('catNuevoCod');
+      if (!caja) return;
+      caja.innerHTML = codigoNuevo && editar ? '<div class="nota-caja">Ningún producto tiene el código <b>' + esc(codigoNuevo) + '</b>. ' +
+        '<button type="button" class="btn-chico" id="catAgregarCod">Agregar con este código</button></div>' : '';
+      if (codigoNuevo && editar) document.getElementById('catAgregarCod').onclick = function () { nuevoProducto(); };
+    }
+    function nuevoProducto() {
+      formProducto('', codigoNuevo ? { inicial: { codigo_barras: codigoNuevo } } : {});
+    }
     function pintar() {
       if (!vigente(gen)) return;
+      pintarChips();
+      pintarNuevoCodigo();
       var lista = buscarProductos(document.getElementById('catBus').value);
+      if (soloActualizados) lista = lista.filter(precioReciente);
       listaPorBloques(document.getElementById('catLista'), document.getElementById('catMas'), lista, function (p) {
         var pc = Number(p.piezas_caja) || 1;
+        var min = verMinimos && estado.minimos ? estado.minimos[p.id] : null;
         return '<li' + (editar ? ' class="clic" data-id="' + esc(p.id) + '"' : '') + '><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
+          (precioReciente(p) ? '<span class="marca-precio" title="El precio cambió ' + esc(fechaHora(p.precio_actualizado)) + '">Precio actualizado</span>' : '') +
           '<div class="sub">' + esc([p.presentacion, p.categoria, pc > 1 ? pc + ' piezas por caja' : ''].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div>' +
-          (Number(p.precio_general) || Number(p.precio_caja_general) ? '<div class="sub">Precio: ' + esc(dinero(p.precio_general)) + ' pieza' + (pc > 1 && Number(p.precio_caja_general) ? ' · ' + esc(dinero(p.precio_caja_general)) + ' caja' : '') + '</div>' : '') + '</li>';
-      }, 'No hay productos con esa búsqueda.', function () {
+          (Number(p.precio_general) || Number(p.precio_caja_general) ? '<div class="sub">Precio: ' + esc(dinero(p.precio_general)) + ' pieza' + (pc > 1 && Number(p.precio_caja_general) ? ' · ' + esc(dinero(p.precio_caja_general)) + ' caja' : '') + '</div>' : '') +
+          (min && (Number(min[0]) || Number(min[1])) ? '<div class="sub">Mínimo: ' + esc(dinero(min[0])) + ' pieza' + (pc > 1 && Number(min[1]) ? ' · ' + esc(dinero(min[1])) + ' caja' : '') + '</div>' : '') + '</li>';
+      }, soloActualizados ? 'Ningún producto con precio actualizado en esa búsqueda.' : 'No hay productos con esa búsqueda.', function () {
         Array.prototype.forEach.call(document.querySelectorAll('#catLista li[data-id]'), function (li) {
           if (!li.onclick) li.onclick = function () { formProducto(li.dataset.id); };
         });
       });
     }
     estado.repintar = pintar;
-    if (editar) document.getElementById('nuevoP').onclick = function () { formProducto(''); };
-    document.getElementById('catBus').oninput = function () { recordar({ q: this.value }); pintar(); };
+    if (editar) document.getElementById('nuevoP').onclick = nuevoProducto;
+    document.getElementById('catBus').oninput = function () {
+      if (codigoNuevo && this.value.trim() !== codigoNuevo) codigoNuevo = '';
+      recordar({ q: this.value }); pintar();
+    };
     conEscaner('catEsc', function (codigo) {
       if (!vigente(gen)) return;
       var p = productoPorCodigo(codigo);
       var caja = document.getElementById('catBus');
       caja.value = p && p.codigo_barras ? String(p.codigo_barras) : codigo;
+      codigoNuevo = p ? '' : codigo;
       recordar({ q: caja.value });
       pintar();
-      if (!p) avisar('Ningún producto tiene el código ' + codigo + '.', true);
+      if (!p) avisar('Ningún producto tiene el código ' + codigo + '.' + (editar ? ' Puedes agregarlo.' : ''), true);
     });
     pintar();
+    // Los mínimos (sin costos) para quien vende: lo guardado se ve de inmediato y luego se actualiza.
+    if (verMinimos) {
+      var g = leer(claveCache('listarMinimos', {}));
+      if (g && g.data && !estado.minimos) { estado.minimos = g.data.minimos || {}; pintar(); }
+      cargarMinimos().then(function () { if (vigente(gen)) pintar(); });
+    }
   }
 
   /** Revisa los precios mientras se escriben (el servidor vuelve a revisar al guardar). */
   function revisarPreciosForm(f) {
     function n(nombre) { var el = f.querySelector('[name=' + nombre + ']'); return el && !el.disabled ? Number(el.value) || 0 : null; }
-    var pc = Math.max(1, Math.floor(Number(f.querySelector('[name=piezas_caja]').value) || 1));
+    var porCaja = f.querySelector('#fpPorCaja');
+    var pc = porCaja && !porCaja.checked ? 1 : Math.max(1, Math.floor(Number(f.querySelector('[name=piezas_caja]').value) || 1));
     var gp = n('precio_general'), gc = pc > 1 ? n('precio_caja_general') : 0;
     var mp = n('precio_min_pieza'), mc = pc > 1 ? n('precio_min_caja') : null;
     var errores = [], avisos = [];
@@ -1280,19 +1495,34 @@
     { k: 'requiere_lote', texto: 'Lleva lote', ver: function (v) { return SI_NO[v] || v; } },
     { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
   ];
+  var TEXTO_PRESENTACION = 'Presentación (cómo viene: frasco 500 ml, caja con 100 piezas)';
+
+  /** Lista de categorías para un formulario (con la que ya tenía, aunque no esté en la lista). */
+  function opcionesCategoria(valor) {
+    var lista = categoriasActivas().map(function (c) { return { valor: c.nombre, texto: c.nombre + ' (' + c.abrev + ')' }; });
+    if (valor && !lista.some(function (o) { return o.valor === valor; })) lista.unshift({ valor: valor, texto: valor + ' (no está en la lista)' });
+    return opciones(lista, valor || '', 'Elige');
+  }
+
+  function opcionesUnidad(valor) {
+    return opciones(UNIDADES.map(function (u) { return { valor: u, texto: u }; }), unidadDeLista(valor));
+  }
 
   /**
    * Alta o edición de un producto en una ventana. op: { inicial: valores para uno nuevo,
-   * alGuardar(producto) }. Con permiso, también los precios mínimos (se piden aparte).
+   * alGuardar(producto) }. Con permiso, también el costo, el margen y los precios mínimos (se piden aparte).
    */
   function formProducto(id, op) {
     op = op || {};
-    var p = productoPorId(id) || Object.assign({ requiere_lote: 'SI', activo: 'SI', unidad: 'PZA', piezas_caja: 1 }, op.inicial || {});
+    var p = productoPorId(id) || Object.assign({ requiere_lote: 'SI', activo: 'SI', unidad: 'pieza', piezas_caja: 1 }, op.inicial || {});
     if (!id) id = '';
     var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
     var verCostos = puedeP('costos', 'VER'), editarCostos = puedeP('costos', 'EDITAR');
     var desactivar = puedeP('borrar', 'EDITAR');
     var pc = Number(p.piezas_caja) || 1;
+    var unidad = unidadDeLista(p.unidad);
+    // "¿También se maneja por caja?": marcada si ya tiene piezas por caja o si la unidad es caja o paquete.
+    var porCajaInicial = pc > 1 || unidad === 'caja' || unidad === 'paquete';
     var minimosListos = !verCostos || !id;
     function precio(nombre, valor) { return '<input name="' + nombre + '" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(Number(valor) ? Number(valor) : '') + '">'; }
     var cuerpo = ventana({
@@ -1300,52 +1530,113 @@
       html: '<form id="fProd">' +
         '<div class="borrador-aviso"></div><div id="fpConflicto"></div>' +
         '<input type="hidden" name="id" value="' + esc(p.id || '') + '">' +
-        '<label>Clave (SKU)</label><input name="sku" required maxlength="40" value="' + esc(p.sku || '') + '">' +
-        '<label>Nombre</label><input name="nombre" required maxlength="120" value="' + esc(p.nombre || '') + '">' +
+        '<label for="fpNombre">Nombre</label><input id="fpNombre" name="nombre" required maxlength="120" value="' + esc(p.nombre || '') + '">' +
         '<label for="fpCodigo">Código de barras (uno por producto)</label><div class="buscador"><input id="fpCodigo" name="codigo_barras" inputmode="numeric" autocomplete="off" maxlength="40" value="' + esc(p.codigo_barras || '') + '">' + botonEscaner('fpEsc') + '</div>' +
         '<div id="fpCodAviso" class="sub"></div>' +
-        '<label>Presentación</label><input name="presentacion" maxlength="80" value="' + esc(p.presentacion || '') + '">' +
-        '<div class="fila"><div><label>Unidad</label><input name="unidad" maxlength="20" value="' + esc(p.unidad || '') + '"></div>' +
-        '<div><label>Categoría</label><input name="categoria" maxlength="60" value="' + esc(p.categoria || '') + '"></div></div>' +
-        '<div class="fila"><div><label for="fpPiezas">Piezas por caja</label><input id="fpPiezas" name="piezas_caja" type="number" min="1" step="1" inputmode="numeric" value="' + esc(pc) + '"></div>' +
+        '<label for="fpCategoria">Categoría</label><select id="fpCategoria" name="categoria"' + (id ? '' : ' required') + '>' + opcionesCategoria(p.categoria || '') + '</select>' +
+        '<label for="fpSku">Clave (SKU)</label><input id="fpSku" name="sku" maxlength="40" autocapitalize="characters" value="' + esc(p.sku || '') + '" placeholder="Se genera sola">' +
+        '<div id="fpSkuAuto" class="clave-auto"></div>' +
+        '<label for="fpPresentacion">' + esc(TEXTO_PRESENTACION) + '</label><input id="fpPresentacion" name="presentacion" maxlength="80" value="' + esc(p.presentacion || '') + '" placeholder="Ej.: caja con 100 piezas">' +
+        '<div class="fila"><div><label for="fpUnidad">Unidad</label><select id="fpUnidad" name="unidad">' + opcionesUnidad(unidad) + '</select></div>' +
         '<div><label for="fpMin">Existencia mínima (piezas)</label><input id="fpMin" name="existencia_min" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(p.existencia_min) ? Number(p.existencia_min) : '') + '" placeholder="Sin alerta"></div></div>' +
+        '<label class="casilla" for="fpPorCaja"><input type="checkbox" id="fpPorCaja"' + (porCajaInicial ? ' checked' : '') + '> ¿También se maneja por caja?</label>' +
+        '<div class="solo-caja"><label for="fpPiezas">Piezas por caja</label><input id="fpPiezas" name="piezas_caja" type="number" min="1" step="1" inputmode="numeric" value="' + esc(pc > 1 ? pc : '') + '" placeholder="Ej.: 100"></div>' +
         '<p class="sub">Las existencias se guardan en piezas. Si viene en caja, al mover o contar puedes poner cajas y piezas sueltas. Con existencia mínima, avisa "Por resurtir" cuando el total de almacenes y camionetas llega a ella.</p>' +
         '<h3>Precios</h3>' +
         '<div class="fila"><div><label>General por pieza</label>' + precio('precio_general', p.precio_general) + '</div>' +
         '<div class="solo-caja"><label>General por caja</label>' + precio('precio_caja_general', p.precio_caja_general) + '</div></div>' +
-        (verCostos ? '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
+        (verCostos ? '<div class="fila"><div><label for="fpCosto">Costo por pieza</label><input id="fpCosto" name="costo" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
+          '<div><label for="fpMargen">Margen mínimo (%)</label><input id="fpMargen" name="margen_min" type="number" min="0" max="1000" step="0.1" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
+          '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
           '<div class="solo-caja"><label>Mínimo por caja</label><input name="precio_min_caja" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
-          '<p class="sub">El mínimo es lo más bajo que un vendedor puede dar. Solo lo ve quien tiene permiso.</p>' : '') +
+          '<div id="fpSugerido"></div>' +
+          '<p class="sub">El mínimo se calcula solo: costo + margen mínimo (el del producto o, si lo dejas vacío, el general de Ajustes). Puedes cambiarlo a mano. Es lo más bajo que un vendedor puede dar; los vendedores lo ven, pero nunca el costo.</p>' : '') +
         '<div id="fpPrecios" class="sub"></div>' +
         '<div class="fila"><div><label>Lleva lote y caducidad</label><select name="requiere_lote">' + opciones(sn, p.requiere_lote) + '</select></div>' +
         (desactivar || p.activo !== 'SI' ? '<div><label>Activo</label><select name="activo"' + (desactivar ? '' : ' disabled') + '>' + opciones(sn, p.activo) + '</select></div>' : '') + '</div>' +
         '<div class="fila botones"><button class="btn sec" type="button" id="cancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
-      hayCambios: function () { return br.hayCambios() || minimosCambiados(); },
+      hayCambios: function () { return br.hayCambios() || costosCambiados() || porCaja.checked !== porCajaInicial; },
       alDescartar: function () { br.borrar(); }
     });
     var f = cuerpo.querySelector('#fProd');
-    var minimosIniciales = {};
-    function minimosCambiados() {
-      return Array.prototype.some.call(f.querySelectorAll('[name=precio_min_pieza], [name=precio_min_caja]'), function (el) {
-        return !el.disabled && String(el.value) !== String(minimosIniciales[el.name] || '');
-      });
+    var porCaja = f.querySelector('#fpPorCaja');
+    // Costo, margen y mínimos: se cargan aparte y nunca van al borrador.
+    var SECRETOS = ['costo', 'margen_min', 'precio_min_pieza', 'precio_min_caja'];
+    var costosIniciales = {};
+    var margenGeneral = 0;
+    function campo(n) { return f.querySelector('[name=' + n + ']'); }
+    function costosCambiados() {
+      return SECRETOS.some(function (k) { var el = campo(k); return el && !el.disabled && !el.readOnly && String(el.value) !== String(costosIniciales[k] || ''); });
     }
-    // El borrador no guarda los precios mínimos.
-    var br = conBorrador(f, 'producto', id, id ? p : null, CAMPOS_PRODUCTO, ['precio_min_pieza', 'precio_min_caja', 'id'],
+    var br = conBorrador(f, 'producto', id, id ? p : null, CAMPOS_PRODUCTO, SECRETOS.concat(['id']),
       function () { return cargarBase().then(function () { return productoPorId(id); }); });
     document.getElementById('cancelar').onclick = function () { pedirCerrar(false); };
 
+    function pintarClave() {
+      var aviso = document.getElementById('fpSkuAuto');
+      var sku = document.getElementById('fpSku').value.trim();
+      if (sku) { aviso.textContent = id ? '' : 'Usarás esta clave. Bórrala para que se genere sola.'; return; }
+      if (id) { aviso.textContent = 'Si la dejas vacía, se queda la clave que tenía.'; return; }
+      aviso.textContent = 'Se genera al guardar: ' + claveSiguiente(abrevCategoria(document.getElementById('fpCategoria').value)) + ' (JEA + categoría + número).';
+    }
+
     function actualizar() {
       var r = revisarPreciosForm(f);
-      Array.prototype.forEach.call(f.querySelectorAll('.solo-caja'), function (el) { el.classList.toggle('oculto', r.piezas <= 1); });
+      var piezas = document.getElementById('fpPiezas');
+      piezas.disabled = !porCaja.checked;
+      Array.prototype.forEach.call(f.querySelectorAll('.solo-caja'), function (el) {
+        // "Piezas por caja" se ve en cuanto marcas la casilla; los precios de caja, cuando ya hay más de una pieza.
+        el.classList.toggle('oculto', el.contains(piezas) ? !porCaja.checked : r.piezas <= 1);
+      });
       document.getElementById('fpPrecios').innerHTML = r.errores.concat(r.avisos).map(function (t) { return '<div>' + esc(t) + '</div>'; }).join('');
       document.getElementById('fpPrecios').classList.toggle('error-txt', r.errores.length > 0);
       var cod = document.getElementById('fpCodigo').value.trim();
       var otro = cod ? productoPorCodigo(cod) : null;
       document.getElementById('fpCodAviso').textContent = otro && otro.id !== p.id && otro.codigo_barras ? 'Ese código ya es de ' + otro.nombre + '.' : '';
+      pintarClave();
       return r;
     }
-    f.addEventListener('input', actualizar);
+
+    /** Con costo: si no hay mínimos se ponen solos; si ya hay, pregunta antes de cambiarlos. */
+    function sugerirMinimos(desdeCosto) {
+      var caja = document.getElementById('fpSugerido');
+      if (!caja || !editarCostos || !minimosListos) return;
+      var margenEl = campo('margen_min');
+      var margen = margenEl.value === '' ? margenGeneral : Number(margenEl.value);
+      var sug = minimoSugerido(campo('costo').value, margen, revisarPreciosForm(f).piezas);
+      var mp = campo('precio_min_pieza'), mc = campo('precio_min_caja');
+      if (!sug) { caja.innerHTML = ''; return; }
+      var igual = Number(mp.value) === sug.pieza && (Number(mc.value) || 0) === sug.caja;
+      if (igual) { caja.innerHTML = ''; return; }
+      if (!Number(mp.value) && !Number(mc.value)) {
+        mp.value = sug.pieza; mc.value = sug.caja || '';
+        caja.innerHTML = '<div class="sub">Mínimo calculado: costo + ' + esc(margen) + ' %.</div>';
+        actualizar();
+        return;
+      }
+      if (!desdeCosto) return;
+      caja.innerHTML = '<div class="nota-caja">Con este costo y ' + esc(margen) + ' % de margen, el mínimo sería <b>' + esc(dinero(sug.pieza)) + '</b> por pieza' +
+        (sug.caja ? ' y <b>' + esc(dinero(sug.caja)) + '</b> por caja' : '') + '. ¿Lo actualizo?' +
+        '<div class="fila"><button type="button" class="btn sec" id="fpSugNo">Dejar como está</button><button type="button" class="btn" id="fpSugSi">Usar este mínimo</button></div></div>';
+      document.getElementById('fpSugSi').onclick = function () { mp.value = sug.pieza; mc.value = sug.caja || ''; caja.innerHTML = ''; actualizar(); };
+      document.getElementById('fpSugNo').onclick = function () { caja.innerHTML = ''; };
+    }
+
+    f.addEventListener('input', function (ev) {
+      actualizar();
+      if (ev && ev.target && (ev.target.name === 'costo' || ev.target.name === 'margen_min' || ev.target.name === 'piezas_caja')) sugerirMinimos(true);
+    });
+    f.addEventListener('change', function (ev) {
+      if (ev && ev.target === porCaja) {
+        var piezas = document.getElementById('fpPiezas');
+        if (porCaja.checked && !(Number(piezas.value) > 1)) piezas.focus && piezas.focus();
+        actualizar();
+      }
+    });
+    document.getElementById('fpUnidad').onchange = function () {
+      // Al elegir caja o paquete, se marca "¿También se maneja por caja?" (puedes quitarla).
+      if ((this.value === 'caja' || this.value === 'paquete') && !porCaja.checked) { porCaja.checked = true; actualizar(); }
+    };
     conEscaner('fpEsc', function (codigo) {
       if (!document.getElementById('fpCodigo')) return;
       document.getElementById('fpCodigo').value = codigo;
@@ -1353,14 +1644,17 @@
     });
     actualizar();
 
-    // Los mínimos se piden aparte (van cifrados y solo con permiso).
+    // Costo, margen y mínimos se piden aparte (van cifrados y solo con permiso).
     if (verCostos) {
-      var mins = f.querySelectorAll('[name=precio_min_pieza], [name=precio_min_caja]');
+      var secretos = SECRETOS.map(campo);
       var listos = function (d) {
-        Array.prototype.forEach.call(mins, function (el) {
-          el.value = d && Number(d[el.name]) ? Number(d[el.name]) : '';
-          minimosIniciales[el.name] = el.value;
-          el.placeholder = '';
+        d = d || {};
+        margenGeneral = Number(d.margen_general) || 0;
+        secretos.forEach(function (el) {
+          var v = d[el.name];
+          el.value = el.name === 'margen_min' ? (v === null || v === undefined || v === '' ? '' : Number(v)) : (Number(v) ? Number(v) : '');
+          costosIniciales[el.name] = el.value;
+          el.placeholder = el.name === 'margen_min' ? 'General: ' + margenGeneral + ' %' : '';
           // Sin permiso de editar costos se ven pero no se mandan.
           el.disabled = !editarCostos;
           el.readOnly = !editarCostos;
@@ -1368,11 +1662,11 @@
         minimosListos = true;
         actualizar();
       };
-      if (!id) listos(null);
-      else llamar('detalleProducto', { id: id }).then(function (d) { if (f.isConnected) listos(d); }).catch(function (e) {
+      var pedido = id ? llamar('detalleProducto', { id: id }) : llamar('ajustesCostos').then(function (a) { return { margen_general: a && a.margen_general }; }, function () { return {}; });
+      pedido.then(function (d) { if (f.isConnected) listos(d); }).catch(function (e) {
         if (!f.isConnected) return;
         // Si no llegan, no se mandan (así no se borran).
-        Array.prototype.forEach.call(mins, function (el) { el.placeholder = 'No se pudo cargar'; });
+        secretos.forEach(function (el) { el.placeholder = 'No se pudo cargar'; });
         avisarError(e);
       });
     }
@@ -1380,8 +1674,14 @@
     function enviar(forzar) {
       var r = actualizar();
       if (r.errores.length) return avisar(r.errores[0], true);
+      if (porCaja.checked && !(Number(document.getElementById('fpPiezas').value) > 1)) return avisar('Escribe cuántas piezas trae la caja (o quita "¿También se maneja por caja?").', true);
       var datos = formulario('fProd');
-      if (!minimosListos) { delete datos.precio_min_pieza; delete datos.precio_min_caja; }
+      if (!porCaja.checked) { datos.piezas_caja = 1; delete datos.precio_caja_general; }
+      // Solo se manda lo de costos que cambió (y solo con permiso de editarlos).
+      SECRETOS.forEach(function (k) {
+        if (!minimosListos || !editarCostos || String(datos[k]) === String(costosIniciales[k] || '')) delete datos[k];
+      });
+      if (!porCaja.checked && datos.precio_min_caja !== undefined) datos.precio_min_caja = 0;
       if (id) datos.base_actualizado = br.base;
       if (forzar) datos.forzar = true;
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
@@ -1389,7 +1689,8 @@
       llamar('guardarProducto', datos).then(function (g) {
         guardado = g;
         br.borrar();
-        avisar(g && g.avisos && g.avisos.length ? 'Producto guardado. ' + g.avisos.join(' ') : 'Producto guardado.');
+        avisar((g && g.sku && !id ? 'Producto guardado con la clave ' + g.sku + '.' : 'Producto guardado.') + (g && g.avisos && g.avisos.length ? ' ' + g.avisos.join(' ') : ''));
+        estado.minimos = null;
         return cargarBase();
       }).then(function () {
         cerrarVentana(false, function () {
@@ -1579,12 +1880,19 @@
       caja.innerHTML = '<div class="nota-caja"><h3>Registrar producto</h3>' +
         '<label>Código de barras</label><input id="cnCodigo" value="' + esc(codigo) + '" readonly>' +
         '<label for="cnNombre">Nombre</label><input id="cnNombre" maxlength="120">' +
-        '<label for="cnPres">Presentación (opcional)</label><input id="cnPres" maxlength="80" placeholder="Ej. Caja 100 pzas">' +
-        '<div class="fila"><div><label for="cnPiezas">Piezas por caja</label><input id="cnPiezas" type="number" min="1" step="1" inputmode="numeric" value="1"></div>' +
+        '<label for="cnCategoria">Categoría</label><select id="cnCategoria">' + opcionesCategoria('') + '</select>' +
+        '<div id="cnClave" class="clave-auto"></div>' +
+        '<label for="cnPres">' + esc(TEXTO_PRESENTACION) + ' (opcional)</label><input id="cnPres" maxlength="80" placeholder="Ej.: caja con 100 piezas">' +
+        '<div class="fila"><div><label for="cnUnidad">Unidad</label><select id="cnUnidad">' + opcionesUnidad('pieza') + '</select></div>' +
+        '<div><label for="cnPiezas">Piezas por caja</label><input id="cnPiezas" type="number" min="1" step="1" inputmode="numeric" value="1"></div></div>' +
+        '<div class="fila">' +
         '<div><label for="cnLote">Lleva lote y caducidad</label><select id="cnLote">' + opciones(sn, 'SI') + '</select></div></div>' +
         '<button class="btn" type="button" id="cnGuardar">Guardar y volver al conteo</button>' +
         '<button class="btn sec" type="button" id="cnCancelar">Cancelar</button></div>';
       document.getElementById('cnNombre').focus();
+      function clave() { document.getElementById('cnClave').textContent = 'Clave que se genera: ' + claveSiguiente(abrevCategoria(document.getElementById('cnCategoria').value)) + '.'; }
+      document.getElementById('cnCategoria').onchange = clave;
+      clave();
       document.getElementById('cnCancelar').onclick = function () { caja.innerHTML = ''; };
       document.getElementById('cnGuardar').onclick = function () {
         var nombre = document.getElementById('cnNombre').value.trim();
@@ -1592,6 +1900,7 @@
         var b = this; enviando(b, true);
         llamar('registrarProductoConteo', {
           codigo_barras: codigo, nombre: nombre, presentacion: document.getElementById('cnPres').value.trim(),
+          categoria: document.getElementById('cnCategoria').value, unidad: document.getElementById('cnUnidad').value,
           piezas_caja: document.getElementById('cnPiezas').value, requiere_lote: document.getElementById('cnLote').value
         }).then(function (p) {
           if (!vigente(gen)) return;
@@ -1993,7 +2302,9 @@
         if (!vigente(gen)) { avisar('Entrada guardada. Folio ' + r.folio + '.'); return; }
         vistaEntradas();
         document.getElementById('enRes').innerHTML = '<div class="resumen">Entrada guardada. Folio ' + esc(r.folio) + ': ' + esc(r.renglones) + (r.renglones === 1 ? ' renglón, ' : ' renglones, ') +
-          esc(r.piezas) + ' piezas' + (r.lotes_nuevos ? ', ' + esc(r.lotes_nuevos) + (r.lotes_nuevos === 1 ? ' lote nuevo' : ' lotes nuevos') : '') + '.</div>';
+          esc(r.piezas) + ' piezas' + (r.lotes_nuevos ? ', ' + esc(r.lotes_nuevos) + (r.lotes_nuevos === 1 ? ' lote nuevo' : ' lotes nuevos') : '') + '.</div>' +
+          '<div id="enCostos"></div>';
+        pintarCostosFactura(document.getElementById('enCostos'), r);
         avisar('Entrada guardada.');
       }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
@@ -2011,6 +2322,57 @@
     }).catch(function (e) { if (vigente(gen)) document.getElementById('enUltimas').innerHTML = '<li>' + esc(errorTexto(e)) + '</li>'; });
   }
 
+  /**
+   * Después de guardar una entrada: si el costo de la factura es distinto al del catálogo,
+   * pregunta si se actualiza (y si se recalcula el mínimo). Nada cambia sin confirmar.
+   */
+  function pintarCostosFactura(caja, r) {
+    if (!caja) return;
+    if (r.costos_distintos_n) {
+      caja.innerHTML = '<div class="nota-caja">' + esc(r.costos_distintos_n) + (r.costos_distintos_n === 1 ? ' producto llegó' : ' productos llegaron') +
+        ' con un costo distinto al del catálogo. Avisa a quien puede cambiar costos.</div>';
+      return;
+    }
+    var lista = r.costos_distintos || [];
+    if (!lista.length) { caja.innerHTML = ''; return; }
+    caja.innerHTML = '<div class="nota-caja costo-factura"><h3>Costo distinto al del catálogo</h3>' +
+      '<p class="sub">¿Actualizo el costo del catálogo con el de esta factura? Marca los que sí. El cambio queda registrado.</p>' +
+      '<ul class="lista">' + lista.map(function (x, i) {
+        var minNuevo = x.minimo_nuevo || {}, minAct = x.minimo_actual || {};
+        var cambiaMin = minNuevo.pieza && (Number(minNuevo.pieza) !== Number(minAct.pieza) || Number(minNuevo.caja || 0) !== Number(minAct.caja || 0));
+        return '<li><strong>' + esc(x.nombre) + '</strong> <span class="sub">' + esc(x.sku) + '</span>' +
+          '<div class="cant"><span>Catálogo: <b>' + esc(dinero(x.costo_catalogo)) + '</b></span><span>Factura: <b>' + esc(dinero(x.costo_factura)) + '</b></span></div>' +
+          '<label class="casilla"><input type="checkbox" data-costo="' + i + '" checked> Actualizar el costo</label>' +
+          (cambiaMin ? '<label class="casilla"><input type="checkbox" data-minimo="' + i + '" checked> Recalcular el mínimo: ' + esc(dinero(minAct.pieza)) + ' → <b>' + esc(dinero(minNuevo.pieza)) + '</b> por pieza' +
+            (minNuevo.caja ? ' (' + esc(dinero(minAct.caja)) + ' → ' + esc(dinero(minNuevo.caja)) + ' por caja)' : '') + ' con ' + esc(x.margen) + ' % de margen</label>' : '') + '</li>';
+      }).join('') + '</ul>' +
+      '<div class="fila"><button type="button" class="btn sec" id="enCostoNo">No, dejar como están</button><button type="button" class="btn" id="enCostoSi">Actualizar los marcados</button></div></div>';
+    Array.prototype.forEach.call(caja.querySelectorAll('[data-costo]'), function (c) {
+      c.onchange = function () {
+        var m = caja.querySelector('[data-minimo="' + c.dataset.costo + '"]');
+        if (m) { m.disabled = !c.checked; if (!c.checked) m.checked = false; }
+      };
+    });
+    document.getElementById('enCostoNo').onclick = function () { caja.innerHTML = '<div class="sub">Los costos del catálogo se quedaron como estaban.</div>'; };
+    document.getElementById('enCostoSi').onclick = function () {
+      var cambios = [];
+      lista.forEach(function (x, i) {
+        var c = caja.querySelector('[data-costo="' + i + '"]');
+        var m = caja.querySelector('[data-minimo="' + i + '"]');
+        if (c && c.checked) cambios.push({ producto_id: x.producto_id, costo: x.costo_factura, recalcular: !!(m && m.checked) });
+      });
+      if (!cambios.length) { caja.innerHTML = '<div class="sub">Los costos del catálogo se quedaron como estaban.</div>'; return; }
+      var b = this; enviando(b, true);
+      llamar('actualizarCostos', { cambios: JSON.stringify(cambios), folio: r.folio }).then(function (u) {
+        estado.minimos = null;
+        cargarBase().catch(function () {});
+        caja.innerHTML = '<div class="resumen">Costo actualizado en ' + esc(u.actualizados) + (u.actualizados === 1 ? ' producto' : ' productos') + '.' +
+          (u.avisos && u.avisos.length ? ' ' + esc(u.avisos.join(' ')) : '') + '</div>';
+        avisar('Costos actualizados.');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
   // ---------- ajustes ----------
 
   function vistaAjustes() {
@@ -2022,6 +2384,15 @@
     if (admin) rolesAlta.push({ valor: 'ADMIN', texto: 'Admin' });
     $vista.innerHTML = '<h2>Ajustes</h2>' +
       '<div class="panel"><h3>Versión</h3><p id="ajVersion">App: versión ' + esc(VERSION_APP) + (estado.versionServidor ? ' · Servidor: versión ' + esc(estado.versionServidor) : '') + '</p></div>' +
+      (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3><p class="sub">Prueba la app como la ve otro perfil: mismos permisos y mismas pantallas. Arriba verás una franja para volver a Admin. Lo que guardes queda a tu nombre, con la marca del perfil.</p>' +
+        '<label for="vcRol">Perfil</label><select id="vcRol"><option value="">Elige</option><option value="VENDEDOR">Vendedor</option><option value="ALMACEN">Almacén</option><option value="ADMINISTRATIVO">Administrativo</option></select>' +
+        '<div id="vcVendedorCaja" class="oculto"><label for="vcVendedor">¿Qué vendedor? (para ver su camioneta)</label><select id="vcVendedor"><option value="">Sin camioneta</option></select></div>' +
+        '<button class="btn" type="button" id="vcEntrar">Ver como este perfil</button></div>' : '') +
+      (admin ? '<div class="panel"><h3>Precio mínimo</h3><p class="sub">Margen mínimo general: el precio mínimo de cada producto = costo + este margen (si el producto no tiene uno propio). Solo lo ves tú; los vendedores ven el mínimo, nunca el costo.</p>' +
+        '<form id="fMargen"><label for="mgGeneral">Margen mínimo general (%)</label><input id="mgGeneral" name="margen_general" type="number" min="0" max="1000" step="0.1" inputmode="decimal" disabled placeholder="Cargando…">' +
+        '<button class="btn" type="submit">Guardar margen</button></form></div>' +
+        '<div class="panel"><h3>Categorías</h3><p class="sub">Cada categoría tiene una abreviatura de 3 letras que arma la clave de sus productos: JEA-ABR-0001. Toca una para cambiarla. Las claves que ya existen no cambian.</p>' +
+        '<ul class="lista caja-desliza" id="catgLista"></ul><button class="btn sec" type="button" id="catgNueva">Agregar categoría</button></div>' : '') +
       (verUb ? '<div class="panel"><h3>Almacenes</h3>' + (editarUb ? '<p class="sub">Toca uno para cambiarlo.</p>' : '') + '<ul class="lista" id="ubLista"></ul>' +
         (editarUb ? '<button class="btn sec" type="button" id="ubNuevo">Agregar almacén o camioneta</button>' : '') + '</div>' : '') +
       (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona. Toca una acción para cambiarla.</p>' +
@@ -2040,6 +2411,102 @@
       '<label>PIN nuevo (6 a 8 dígitos)</label><input name="pin_nuevo" type="password" inputmode="numeric" required>' +
       '<button class="btn" type="submit">Cambiar PIN</button></form></div>' +
       '<button class="btn sec" id="salir" type="button">Salir</button>';
+
+    // ----- ver como -----
+    if (document.getElementById('vcRol')) {
+      var vcRol = document.getElementById('vcRol');
+      var vcLista = null;
+      vcRol.onchange = function () {
+        var esVen = vcRol.value === 'VENDEDOR';
+        document.getElementById('vcVendedorCaja').classList.toggle('oculto', !esVen);
+        if (esVen && !vcLista) {
+          llamar('vendedores').then(function (r) {
+            vcLista = r || [];
+            if (!vigente(gen)) return;
+            document.getElementById('vcVendedor').innerHTML = '<option value="">Sin camioneta</option>' + vcLista.map(function (v) {
+              return '<option value="' + esc(v.id) + '">' + esc(v.nombre) + '</option>';
+            }).join('');
+          }, function () { vcLista = []; });
+        }
+      };
+      document.getElementById('vcEntrar').onclick = function () {
+        if (!vcRol.value) return avisar('Elige un perfil.', true);
+        var vid = vcRol.value === 'VENDEDOR' ? document.getElementById('vcVendedor').value : '';
+        var ven = (vcLista || []).filter(function (v) { return v.id === vid; })[0];
+        cambiarVerComo({ rol: vcRol.value, vendedor_id: vid || '', nombre: ven ? ven.nombre : '' });
+      };
+    }
+
+    // ----- margen general y categorías (solo administrador) -----
+    if (admin) {
+      var mg = document.getElementById('mgGeneral');
+      llamar('ajustesCostos').then(function (a) {
+        if (!vigente(gen)) return;
+        mg.value = a && a.margen_general !== undefined ? a.margen_general : '';
+        mg.placeholder = '';
+        mg.disabled = false;
+      }).catch(function (e) { if (vigente(gen)) { mg.placeholder = 'No se pudo cargar'; avisarError(e); } });
+      document.getElementById('fMargen').onsubmit = function (ev) {
+        ev.preventDefault();
+        if (mg.disabled) return;
+        var b = this.querySelector('button'); enviando(b, true);
+        llamar('guardarMargen', { margen_general: mg.value }).then(function (a) {
+          enviando(b, false);
+          mg.value = a.margen_general;
+          avisar('Margen guardado: ' + a.margen_general + ' %. Aplica a los mínimos que se calculen desde ahora.');
+        }).catch(function (e) { enviando(b, false); avisarError(e); });
+      };
+      pintarCategorias();
+      document.getElementById('catgNueva').onclick = function () { formCategoria(null); };
+    }
+    function pintarCategorias() {
+      var ul = document.getElementById('catgLista');
+      if (!ul || !vigente(gen)) return;
+      var lista = (estado.categorias || []).slice().sort(function (a, b) { return String(a.nombre).localeCompare(String(b.nombre)); });
+      ul.innerHTML = lista.length ? lista.map(function (c) {
+        return '<li class="clic" data-id="' + esc(c.id) + '"><strong>' + esc(c.nombre) + '</strong> <span class="etq">' + esc(c.abrev) + '</span>' +
+          (c.activo === 'NO' ? ' <span class="etq">Inactiva</span>' : '') + '<div class="sub">Claves: JEA-' + esc(c.abrev) + '-0001…</div></li>';
+      }).join('') : '<li>Sin categorías.</li>';
+      Array.prototype.forEach.call(ul.querySelectorAll('li[data-id]'), function (li) {
+        li.onclick = function () { formCategoria(li.dataset.id); };
+      });
+    }
+    /** Alta o edición de una categoría: nombre, abreviatura de 3 letras y activa. */
+    function formCategoria(id) {
+      var c = (estado.categorias || []).filter(function (x) { return x.id === id; })[0] || { nombre: '', abrev: '', activo: 'SI' };
+      var inicial;
+      var cuerpo = ventana({
+        titulo: id ? 'Editar ' + c.nombre : 'Nueva categoría',
+        html: '<form id="fCatg"><input type="hidden" name="id" value="' + esc(c.id || '') + '">' +
+          '<label for="cgNombre">Nombre</label><input id="cgNombre" name="nombre" required maxlength="40" value="' + esc(c.nombre) + '">' +
+          '<label for="cgAbrev">Abreviatura (3 letras)</label><input id="cgAbrev" name="abrev" required maxlength="3" autocapitalize="characters" value="' + esc(c.abrev) + '" placeholder="Ej.: CUR">' +
+          '<div id="cgEjemplo" class="clave-auto"></div>' +
+          (id ? '<label for="cgActivo">Activa</label><select id="cgActivo" name="activo">' + opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }], c.activo === 'NO' ? 'NO' : 'SI') + '</select>' : '') +
+          (id ? '<p class="sub">Si cambias el nombre, sus productos pasan al nombre nuevo. Si cambias la abreviatura, las claves que ya existen se quedan igual.</p>' : '') +
+          '<div class="fila botones"><button class="btn sec" type="button" id="cgCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
+        hayCambios: function () { var v = valoresForm(f); return Object.keys(v).some(function (k) { return String(v[k]) !== String(inicial[k]); }); }
+      });
+      var f = cuerpo.querySelector('#fCatg');
+      inicial = valoresForm(f);
+      function ejemplo() {
+        var a = document.getElementById('cgAbrev').value.trim().toUpperCase();
+        document.getElementById('cgEjemplo').textContent = /^[A-Z]{3}$/.test(a) ? 'Claves nuevas: JEA-' + a + '-0001, JEA-' + a + '-0002…' : 'Escribe 3 letras.';
+      }
+      f.addEventListener('input', ejemplo);
+      ejemplo();
+      document.getElementById('cgCancelar').onclick = function () { pedirCerrar(false); };
+      f.onsubmit = function (ev) {
+        ev.preventDefault();
+        var b = f.querySelector('button[type=submit]'); enviando(b, true);
+        llamar('guardarCategoria', formulario('fCatg')).then(function (lista) {
+          if (Array.isArray(lista)) estado.categorias = lista;
+          avisar('Categoría guardada.');
+          return cargarBase().catch(function () {});
+        }).then(function () {
+          cerrarVentana(false, pintarCategorias);
+        }).catch(function (e) { enviando(b, false); avisarError(e); });
+      };
+    }
 
     // ----- almacenes -----
     var vendedores = null;

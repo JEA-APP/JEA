@@ -74,8 +74,9 @@
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   td, th { padding: 6px; border-bottom: 1px solid var(--borde); text-align: left; }
   /* Ventana para editar: no ocupa toda la pantalla; tocar afuera la cierra. */
-  .ventana { position: fixed; inset: 0; background: rgba(15, 20, 30, .55); z-index: 4; display: flex; align-items: flex-end; justify-content: center; padding: 24px 0 0; }
-  .ventana-caja { position: relative; background: var(--panel); border-radius: 14px 14px 0 0; width: 100%; max-width: 560px; max-height: 88vh; overflow: auto; padding: 0 16px 16px; }
+  /* Centrada en la pantalla, con margen a los lados; con el teclado abierto se acomoda al espacio que queda (--alto-visible). */
+  .ventana { position: fixed; inset: 0; background: rgba(15, 20, 30, .55); z-index: 4; display: flex; align-items: center; justify-content: center; padding: 16px; height: var(--alto-visible, 100%); }
+  .ventana-caja { position: relative; background: var(--panel); border-radius: 14px; width: 100%; max-width: 560px; max-height: calc(var(--alto-visible, 100dvh) - 32px); overflow: auto; padding: 0 16px 16px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
   .ventana-cab { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; background: var(--panel); padding: 12px 0 4px; z-index: 1; }
   .ventana-cab h2 { margin: 0; font-size: 18px; }
   .ventana-x { border: 0; background: none; font-size: 28px; line-height: 1; padding: 4px 8px; color: var(--suave); }
@@ -91,8 +92,27 @@
   .caja-desliza { max-height: 360px; overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 10px; }
   button.btn.mas { margin-top: 4px; }
   .estado-datos { margin: -6px 0 10px; min-height: 1em; }
-  .resurtir { width: 100%; text-align: left; padding: 10px 14px; border: 1px solid #f6d2a8; border-radius: 10px; background: #fff4e5; color: var(--alerta); font-size: 15px; margin-bottom: 12px; }
-  .resurtir.activo { margin-bottom: 6px; }
+  /* "Por resurtir": apartado propio en naranja, que no se confunda con la lista de Existencias. */
+  .resurtir-sec { border: 2px solid #e8892b; border-radius: 12px; background: #fff4e5; margin-bottom: 14px; overflow: hidden; }
+  .resurtir { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 12px 14px; border: 0; background: #e8892b; color: #fff; font-size: 16px; font-weight: bold; }
+  .resurtir .contador { background: #fff; color: #b5570b; border-radius: 999px; min-width: 28px; padding: 2px 10px; text-align: center; font-size: 15px; }
+  .resurtir .flecha { font-weight: normal; font-size: 14px; }
+  .resurtir-sec .lista { margin: 0; padding: 8px; }
+  .resurtir-sec .lista li { border-color: #f6d2a8; border-left: 4px solid #e8892b; }
+  .resurtir-sec .sub { padding: 0 12px 10px; margin: 0; }
+  .ex-titulo { font-size: 15px; margin: 4px 0 8px; color: var(--suave); text-transform: uppercase; letter-spacing: .04em; }
+  /* "Ver como": franja fija mientras el administrador ve la app como otro perfil. */
+  .ver-como { position: sticky; top: 46px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #5b2a86; color: #fff; font-size: 14px; }
+  .ver-como button { border: 1px solid #fff; background: transparent; color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 14px; white-space: nowrap; }
+  /* Marca de precio cambiado en días recientes. */
+  .marca-precio { display: inline-block; background: #e3f0ff; color: #1d4f91; border: 1px solid #b6d3f5; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: bold; margin-left: 6px; vertical-align: middle; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+  .chip { border: 1px solid var(--borde); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 14px; }
+  .chip.activo { background: #1d4f91; border-color: #1d4f91; color: #fff; }
+  .clave-auto { font-size: 13px; color: var(--suave); margin-top: 2px; }
+  .casilla { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-weight: normal; }
+  .casilla input { width: auto; margin: 0; }
+  .costo-factura li { padding: 10px 12px; }
   .renglon.falta { border-color: #f3b8b2; }
   .producto-elegido { margin: 6px 0; }
   .sugerencias li { padding: 10px 12px; margin: 6px 0 0; }
@@ -100,8 +120,7 @@
   table.permisos td.nivel-NADA { color: var(--suave); }
   table.permisos td.nivel-EDITAR { color: var(--acento); font-weight: bold; }
   @media (min-width: 700px) {
-    .ventana { align-items: center; padding: 24px; }
-    .ventana-caja { border-radius: 14px; }
+    .ventana { padding: 24px; }
     .menu { position: sticky; top: 46px; max-width: 900px; margin: 0 auto; border: 1px solid var(--borde); border-top: 0; }
     .vista { padding-bottom: 24px; }
     .pie { padding-bottom: 24px; }
