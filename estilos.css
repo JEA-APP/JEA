@@ -32,7 +32,7 @@
   .etq.caduca { background: #fdecea; color: var(--peligro); }
   .etq.pronto { background: #fff4e5; color: var(--alerta); }
   .aviso { position: fixed; left: 16px; right: 16px; bottom: 76px; padding: 12px 14px; border-radius: 8px;
-           background: var(--texto); color: #fff; z-index: 3; }
+           background: var(--texto); color: #fff; z-index: 6; }
   .aviso.error { background: var(--peligro); }
   .senal { position: sticky; top: 46px; padding: 8px 16px; background: #fff4e5; color: var(--alerta); font-size: 14px; text-align: center; z-index: 2; }
   .resumen { background: #eef7f3; border: 1px solid #b9e0cf; border-radius: 8px; padding: 10px; font-size: 14px; margin-top: 10px; }
@@ -71,12 +71,37 @@
   .actualiza.listo { background: #eef7f3; color: var(--acento); }
   .tabla-scroll { overflow-x: auto; }
   table.permisos td:first-child { min-width: 150px; }
-  table.permisos select { padding: 6px; font-size: 14px; min-width: 84px; }
-  table.permisos select.nivel-NADA { color: var(--suave); }
-  table.permisos select.nivel-EDITAR { color: var(--acento); font-weight: bold; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   td, th { padding: 6px; border-bottom: 1px solid var(--borde); text-align: left; }
+  /* Ventana para editar: no ocupa toda la pantalla; tocar afuera la cierra. */
+  .ventana { position: fixed; inset: 0; background: rgba(15, 20, 30, .55); z-index: 4; display: flex; align-items: flex-end; justify-content: center; padding: 24px 0 0; }
+  .ventana-caja { position: relative; background: var(--panel); border-radius: 14px 14px 0 0; width: 100%; max-width: 560px; max-height: 88vh; overflow: auto; padding: 0 16px 16px; }
+  .ventana-cab { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; background: var(--panel); padding: 12px 0 4px; z-index: 1; }
+  .ventana-cab h2 { margin: 0; font-size: 18px; }
+  .ventana-x { border: 0; background: none; font-size: 28px; line-height: 1; padding: 4px 8px; color: var(--suave); }
+  .ventana-pregunta { position: sticky; bottom: 0; background: #fff; border: 1px solid var(--borde); border-radius: 10px; padding: 12px; margin-top: 12px; box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
+  .ventana-pregunta p { margin: 0 0 4px; }
+  .fila.botones { margin-top: 6px; }
+  button.btn.peligro { background: var(--peligro); }
+  button.enlace { border: 0; background: none; color: var(--acento); text-decoration: underline; padding: 2px 0; font-size: 14px; }
+  .btn-chico { border: 1px solid var(--borde); background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 14px; margin-left: 6px; }
+  .conflicto { background: #fdecea; border: 1px solid #f3b8b2; border-radius: 8px; padding: 10px; margin: 10px 0; font-size: 14px; }
+  .conflicto table { background: #fff; margin-top: 8px; }
+  /* Listas largas en un recuadro que se desliza (~5 a la vista). */
+  .caja-desliza { max-height: 360px; overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 10px; }
+  button.btn.mas { margin-top: 4px; }
+  .estado-datos { margin: -6px 0 10px; min-height: 1em; }
+  .resurtir { width: 100%; text-align: left; padding: 10px 14px; border: 1px solid #f6d2a8; border-radius: 10px; background: #fff4e5; color: var(--alerta); font-size: 15px; margin-bottom: 12px; }
+  .resurtir.activo { margin-bottom: 6px; }
+  .renglon.falta { border-color: #f3b8b2; }
+  .producto-elegido { margin: 6px 0; }
+  .sugerencias li { padding: 10px 12px; margin: 6px 0 0; }
+  tr.clic { cursor: pointer; }
+  table.permisos td.nivel-NADA { color: var(--suave); }
+  table.permisos td.nivel-EDITAR { color: var(--acento); font-weight: bold; }
   @media (min-width: 700px) {
+    .ventana { align-items: center; padding: 24px; }
+    .ventana-caja { border-radius: 14px; }
     .menu { position: sticky; top: 46px; max-width: 900px; margin: 0 auto; border: 1px solid var(--borde); border-top: 0; }
     .vista { padding-bottom: 24px; }
     .pie { padding-bottom: 24px; }

@@ -8,7 +8,9 @@
  *   enlace falso que envíe los PIN a otro servidor.
  * - El servidor revisa la sesión y el rol en cada llamada; esconder botones
  *   aquí es solo comodidad, no seguridad.
- * - Sin señal se pueden ver los últimos datos descargados; guardar necesita señal.
+ * - Sin señal se pueden ver los últimos datos descargados. Movimientos y conteos
+ *   hechos sin señal se guardan en el teléfono y se envían solos al volver la señal;
+ *   lo demás (productos, entradas, ajustes) necesita señal.
  */
 (function () {
   'use strict';
@@ -21,15 +23,18 @@
 
   var CONFIG = window.JEA_CONFIG || {};
   var FORMATO_URL = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,120}\/exec$/;
-  var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, historialLote: true, listarLotes: true };
+  var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, existenciasTodas: true, historialLote: true, listarLotes: true };
+  var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '3';
+  var VERSION_APP = '4';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
   var estado = { api: null, token: null, caduca: 0, usuario: null, productos: [], ubicaciones: [], permisos: null, versionServidor: '',
-    vista: 'existencias', sinSenal: false, listo: false, gen: 0, lotes: {} };
+    vista: 'existencias', sinSenal: false, listo: false, gen: 0, lotes: {},
+    // ex: existencias en memoria ({ fecha (ms), datos del servidor }); repintar: lo que la pantalla actual hace cuando llegan datos nuevos.
+    ex: null, repintar: null, indiceProductos: null };
   var $vista = document.getElementById('vista');
 
   // ---------- utilidades ----------
@@ -92,7 +97,7 @@
       }
       if (r && r.codigo === 'SESION' && accion !== 'login') salir(true);
       if (r && r.codigo === 'CAMBIAR_PIN') pantallaCambiarPin();
-      throw Object.assign(new Error((r && r.error) || 'Error desconocido.'), { servidor: true });
+      throw Object.assign(new Error((r && r.error) || 'Error desconocido.'), { servidor: true, codigo: r && r.codigo, actual: r && r.actual });
     }, function () {
       if (reloj) clearTimeout(reloj);
       marcarSenal(true);
@@ -137,7 +142,7 @@
   /** Borra todo lo guardado en este teléfono menos la dirección del servidor. */
   function borrarDatosLocales() {
     try {
-      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('jea_cache:') === 0 || k === 'jea_sesion') localStorage.removeItem(k); });
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf('jea_cache:') === 0 || k.indexOf('jea_borrador:') === 0 || k === 'jea_sesion') localStorage.removeItem(k); });
     } catch (e) {}
   }
 
@@ -146,9 +151,9 @@
   // Permisos del perfil (los manda el servidor). Si un servidor viejo no los manda, se usan los de siempre.
   var NIVEL = { NADA: 0, VER: 1, EDITAR: 2 };
   var PERMISOS_INICIO = {
-    ALMACEN: { productos: 'EDITAR', registrar_conteo: 'EDITAR', mover: 'EDITAR', contar: 'EDITAR', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
-    VENDEDOR: { productos: 'VER', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
-    ADMINISTRATIVO: { productos: 'EDITAR', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', costos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' }
+    ALMACEN: { productos: 'EDITAR', registrar_conteo: 'EDITAR', mover: 'EDITAR', contar: 'EDITAR', entradas: 'EDITAR', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    VENDEDOR: { productos: 'VER', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'NADA', costos: 'NADA', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' },
+    ADMINISTRATIVO: { productos: 'EDITAR', registrar_conteo: 'NADA', mover: 'NADA', contar: 'NADA', entradas: 'EDITAR', costos: 'VER', almacenes: 'VER', usuarios: 'NADA', borrar: 'NADA' }
   };
   /** ¿El usuario tiene al menos `minimo` (VER o EDITAR) en `accion`? Solo para mostrar u ocultar: el servidor decide. */
   function puedeP(accion, minimo) {
@@ -204,11 +209,15 @@
     }).join('');
   }
 
+  /** Opciones del selector de producto. Con búsqueda: los más parecidos primero (máximo 60). */
   function opcionesProductos(valor, q) {
-    q = String(q || '').trim().toLowerCase();
-    return opciones(estado.productos.filter(function (p) {
-      return p.activo === 'SI' && (!q || p.id === valor || textoBusqueda(p.nombre, p.sku, p.codigo_barras).indexOf(q) >= 0);
-    }).map(function (p) {
+    var lista = buscarProductos(q).filter(function (p) { return p.activo === 'SI'; });
+    if (String(q || '').trim()) {
+      lista = lista.slice(0, 60);
+      var elegido = productoPorId(valor);
+      if (elegido && lista.indexOf(elegido) < 0) lista.unshift(elegido);
+    }
+    return opciones(lista.map(function (p) {
       return { valor: p.id, texto: p.nombre + ' · ' + p.sku };
     }), valor, 'Elige un producto');
   }
@@ -243,6 +252,11 @@
     };
   }
 
+  function nombreUbicacion(id) {
+    var u = estado.ubicaciones.filter(function (x) { return x.id === id; })[0];
+    return u ? u.nombre : '';
+  }
+
   function opcionesUbicaciones(valor, filtro) {
     return opciones(estado.ubicaciones.filter(function (u) { return u.activo === 'SI' && (!filtro || filtro(u)); }).map(function (u) {
       return { valor: u.id, texto: u.nombre };
@@ -261,18 +275,26 @@
   /** Catálogo y almacenes en una sola llamada. */
   function cargarBase() {
     return llamar('datosBase').then(function (r) {
-      estado.permisos = r.permisos || null;
-      estado.versionServidor = r.version || '';
+      usarBase(r);
       return [r.productos, r.ubicaciones];
     }, function (e) {
       // Sin señal y sin esta llamada guardada todavía (o servidor anterior): las dos llamadas de antes.
       if (e && e.servidor && !/Acción desconocida/.test(e.message)) throw e;
       return Promise.all([llamar('listarProductos'), llamar('listarUbicaciones')]);
-    }).then(function (r) {
-      estado.productos = r[0].sort(function (a, b) { return a.nombre.localeCompare(b.nombre); });
-      var orden = { GENERAL: 0, FIJO: 1, CAMIONETA: 2 };
-      estado.ubicaciones = r[1].sort(function (a, b) { return a.tipo === b.tipo ? a.nombre.localeCompare(b.nombre) : (orden[a.tipo] || 0) - (orden[b.tipo] || 0); });
-    });
+    }).then(function (r) { usarListas(r[0], r[1]); });
+  }
+
+  function usarBase(r) {
+    estado.permisos = r.permisos || null;
+    estado.versionServidor = r.version || '';
+    // El servidor confirma quién eres (si cambió tu perfil o tu nombre, se actualiza aquí).
+    if (r.usuario && estado.usuario && r.usuario.id === estado.usuario.id) { estado.usuario = r.usuario; guardarSesion(); }
+  }
+
+  function usarListas(productos, ubicaciones) {
+    estado.productos = productos.slice().sort(function (a, b) { return a.nombre.localeCompare(b.nombre); });
+    var orden = { GENERAL: 0, FIJO: 1, CAMIONETA: 2 };
+    estado.ubicaciones = ubicaciones.slice().sort(function (a, b) { return a.tipo === b.tipo ? a.nombre.localeCompare(b.nombre) : (orden[a.tipo] || 0) - (orden[b.tipo] || 0); });
   }
 
   // ---------- productos por código de barras ----------
@@ -290,10 +312,28 @@
     })[0] || null;
   }
 
-  function productoPorId(id) { return estado.productos.filter(function (p) { return p.id === id; })[0] || null; }
+  var porIdCache = { lista: null, mapa: null };
+  function productoPorId(id) {
+    if (porIdCache.lista !== estado.productos || porIdCache.n !== estado.productos.length) {
+      porIdCache = { lista: estado.productos, n: estado.productos.length, mapa: Object.create(null) };
+      estado.productos.forEach(function (p) { porIdCache.mapa[p.id] = p; });
+    }
+    return porIdCache.mapa[id] || null;
+  }
 
-  /** Texto en el que busca el buscador: nombre, clave y código de barras. */
-  function textoBusqueda(nombre, sku, codigo) { return (nombre + ' ' + sku + ' ' + (codigo || '')).toLowerCase(); }
+  /**
+   * Búsqueda flexible en el catálogo (ver busqueda.js): tolera acentos y errores
+   * de escritura, los más parecidos primero; un código de barras busca exacto.
+   */
+  function buscarProductos(q) {
+    var ind = estado.indiceProductos;
+    if (!ind || ind.lista !== estado.productos || ind.n !== estado.productos.length) {
+      ind = estado.indiceProductos = { lista: estado.productos, n: estado.productos.length, i: B.indice(estado.productos, function (p) {
+        return { texto: [p.nombre, p.sku, p.presentacion, p.categoria].join(' '), nombre: p.nombre, codigo: p.codigo_barras, clave: p.sku };
+      }) };
+    }
+    return B.buscar(ind.i, q);
+  }
 
   // ---------- escáner de código de barras (se usa en todo lo que tenga que ver con producto) ----------
   //
@@ -302,8 +342,14 @@
   // Uso: botonEscaner('id') en el HTML y luego conEscaner('id', function (codigo) { ... }).
 
   var FORMATOS_CODIGO = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
-  var escaner = { abierto: false, flujo: null, detector: null, alLeer: null, reloj: null, despues: null };
-  var ignorarPop = 0;
+  var escaner = { abierto: false, flujo: null, detector: null, alLeer: null, reloj: null };
+  // Para quitar un paso del historial sin cambiar de pantalla (escáner o ventana que se cierra).
+  var ignorarPop = 0, despuesPop = null;
+  function volverSilencioso(despues) {
+    ignorarPop++;
+    despuesPop = despues || null;
+    history.back();
+  }
 
   function botonEscaner(id) {
     return '<button type="button" class="btn-cam" id="' + esc(id) + '" aria-label="Escanear código de barras" title="Escanear código de barras">' + ICONO_CAMARA + '</button>';
@@ -325,7 +371,7 @@
     escaner.abierto = true;
     escaner.alLeer = alLeer;
     // El botón Atrás del teléfono cierra el escáner en vez de salir de la pantalla.
-    history.pushState(Object.assign({}, history.state, { escaner: true }), '');
+    history.pushState(Object.assign({}, history.state, { escaner: true, n: nivel() + 1 }), '');
     document.getElementById('escaner').classList.remove('oculto');
     document.getElementById('escCamara').classList.add('oculto');
     document.getElementById('escCodigo').value = '';
@@ -386,9 +432,7 @@
     if (video.srcObject) { try { video.pause(); } catch (e) {} video.srcObject = null; }
     document.getElementById('escaner').classList.add('oculto');
     if (regresar && history.state && history.state.escaner) {
-      escaner.despues = despues || null;
-      ignorarPop++;
-      history.back();
+      volverSilencioso(despues);
     } else if (despues) {
       despues();
     }
@@ -406,54 +450,278 @@
 
   // ---------- navegación con el botón Atrás ----------
   //
-  // Cada pantalla queda en el historial del navegador: Atrás regresa a la anterior
-  // dentro de la app y solo sale desde la primera (Existencias).
+  // Existencias es el inicio. Desde cualquier pestaña (Catálogo, Mover, Conteo,
+  // Entradas, Ajustes), Atrás regresa a Existencias; desde Existencias, Atrás sale.
+  // Una pantalla hija (historial del lote) o una ventana se cierran primero.
+  // Cada paso del historial lleva n = qué tan lejos está del inicio
+  // (Existencias 0, pestaña 1, pantalla hija o ventana +1).
+
+  var navPendiente = null; // qué hacer en el próximo popstate en vez de mostrar
+
+  function nivel() { var st = history.state; return st && typeof st.n === 'number' ? st.n : 0; }
 
   function mostrar(st) {
-    st = st && st.p ? st : { p: 'existencias' };
+    st = st && st.p ? st : { p: 'existencias', n: 0 };
+    cerrarVentanaUI();
     estado.vista = st.p;
     estado.gen++;
-    var pestana = { historial: 'existencias', producto: 'catalogo' }[st.p] || st.p;
+    estado.repintar = null;
+    var pestana = { historial: 'existencias' }[st.p] || st.p;
     Array.prototype.forEach.call(document.querySelectorAll('#menu button'), function (b) { b.classList.toggle('activo', b.dataset.vista === pestana); });
     if (st.p === 'historial') return verHistorial(st.lote);
-    if (st.p === 'producto') return formProducto(st.id);
-    ({ existencias: vistaExistencias, catalogo: vistaCatalogo, mover: vistaMover, conteo: vistaConteo, ajustes: vistaAjustes }[st.p] || vistaExistencias)(st);
+    ({ existencias: vistaExistencias, catalogo: vistaCatalogo, mover: vistaMover, conteo: vistaConteo, entradas: vistaEntradas, ajustes: vistaAjustes }[st.p] || vistaExistencias)(st);
   }
 
-  /** Abre una pantalla nueva y la agrega al historial (si no es la que ya está). */
+  /** Abre una pantalla hija (historial del lote): Atrás regresa a donde estabas. */
   function abrir(st) {
-    var actual = history.state || {};
-    if (actual.p !== st.p || actual.lote !== st.lote || actual.id !== st.id) history.pushState(st, '');
+    st.n = nivel() + 1;
+    history.pushState(st, '');
     mostrar(st);
   }
 
-  function ir(vista) { abrir({ p: vista }); }
+  /** Cambia de pestaña. Las pestañas no se apilan: Atrás siempre lleva a Existencias. */
+  function ir(vista) {
+    var n = nivel();
+    if (vista === 'existencias') {
+      if (n > 0) { history.go(-n); return; } // al regresar se ve con sus filtros
+      return mostrar(history.state && history.state.p === 'existencias' ? history.state : { p: 'existencias', n: 0 });
+    }
+    var st = { p: vista, n: 1 };
+    if (n === 0) { history.pushState(st, ''); return mostrar(st); }
+    if (n === 1) { history.replaceState(st, ''); return mostrar(st); }
+    navPendiente = function () { history.replaceState(st, ''); mostrar(st); };
+    history.go(-(n - 1));
+  }
 
   /** Desde una pantalla de detalle, vuelve a la anterior. */
   function regresar(defecto) {
-    var actual = history.state || {};
-    if (actual.p === 'historial' || actual.p === 'producto') history.back();
+    if ((history.state || {}).p === 'historial') history.back();
     else ir(defecto);
   }
 
   /** Recuerda filtros de la pantalla actual, para que Atrás la deje como estaba. */
   function recordar(cambios) {
     var actual = history.state;
-    if (!actual || actual.escaner) return;
+    if (!actual || actual.escaner || actual.modal) return;
     history.replaceState(Object.assign({}, actual, cambios), '');
   }
 
   window.addEventListener('popstate', function (ev) {
     if (ignorarPop > 0) {
       ignorarPop--;
-      var despues = escaner.despues; escaner.despues = null;
+      var despues = despuesPop; despuesPop = null;
       if (despues) despues();
       return;
     }
     if (escaner.abierto) { cerrarEscaner(false); return; }
+    if (ventanaActual) { pedirCerrar(true); return; }
+    if (navPendiente) { var f = navPendiente; navPendiente = null; f(); return; }
     if (!estado.listo) return;
     mostrar(ev.state);
   });
+
+  // ---------- ventanas (editar sin salir de la pantalla) ----------
+  //
+  // No ocupan toda la pantalla. Se cierran con Cancelar, con la X, tocando afuera
+  // o con Atrás; si hay cambios sin guardar, primero pregunta "¿Descartar cambios?".
+
+  var ventanaActual = null;
+
+  /**
+   * op: { titulo, html, hayCambios(): bool, alDescartar(), alCerrar() }.
+   * Devuelve el elemento del cuerpo para conectar el formulario.
+   */
+  function ventana(op) {
+    cerrarVentanaUI();
+    var cont = document.createElement('div');
+    cont.className = 'ventana';
+    cont.id = 'ventana';
+    cont.setAttribute('role', 'dialog');
+    cont.setAttribute('aria-modal', 'true');
+    cont.innerHTML = '<div class="ventana-caja"><div class="ventana-cab"><h2>' + esc(op.titulo) + '</h2>' +
+      '<button type="button" class="ventana-x" id="ventanaX" aria-label="Cerrar">×</button></div>' +
+      '<div class="ventana-cuerpo" id="ventanaCuerpo">' + op.html + '</div>' +
+      '<div class="ventana-pregunta oculto" id="ventanaPregunta" role="alertdialog" aria-label="¿Descartar cambios?"><p><strong>¿Descartar cambios?</strong></p>' +
+      '<p class="sub">Lo que escribiste no se ha guardado.</p>' +
+      '<div class="fila"><button type="button" class="btn sec" id="ventanaSeguir">Seguir editando</button>' +
+      '<button type="button" class="btn peligro" id="ventanaDescartar">Descartar</button></div></div></div>';
+    document.body.appendChild(cont);
+    ventanaActual = { el: cont, op: op };
+    history.pushState(Object.assign({}, history.state, { modal: true, escaner: false, n: nivel() + 1 }), '');
+    // Tocar afuera de la caja la cierra.
+    cont.addEventListener('click', function (ev) { if (ev.target === cont) pedirCerrar(false); });
+    document.getElementById('ventanaX').onclick = function () { pedirCerrar(false); };
+    document.getElementById('ventanaSeguir').onclick = function () { document.getElementById('ventanaPregunta').classList.add('oculto'); };
+    document.getElementById('ventanaDescartar').onclick = function () {
+      var v = ventanaActual;
+      if (v && v.op.alDescartar) v.op.alDescartar();
+      cerrarVentana();
+    };
+    return document.getElementById('ventanaCuerpo');
+  }
+
+  /** El usuario quiere cerrar (afuera, X, Cancelar, Atrás). Con cambios, pregunta. */
+  function pedirCerrar(desdeAtras) {
+    var v = ventanaActual;
+    if (!v) return;
+    if (!v.el.isConnected) { cerrarVentanaUI(); return; }
+    if (v.op.hayCambios && v.op.hayCambios()) {
+      // Atrás ya quitó el paso del historial: se vuelve a poner mientras decide.
+      if (desdeAtras) history.pushState(Object.assign({}, history.state, { modal: true, n: nivel() + 1 }), '');
+      document.getElementById('ventanaPregunta').classList.remove('oculto');
+      return;
+    }
+    if (v.op.alDescartar) v.op.alDescartar();
+    cerrarVentana(desdeAtras);
+  }
+
+  /** Cierra la ventana (después de guardar o de descartar). */
+  function cerrarVentana(yaSinHistorial, despues) {
+    var v = ventanaActual;
+    if (!v) { if (despues) despues(); return; }
+    cerrarVentanaUI();
+    if (!yaSinHistorial && history.state && history.state.modal) volverSilencioso(despues);
+    else if (despues) despues();
+  }
+
+  function cerrarVentanaUI() {
+    var v = ventanaActual;
+    if (!v) return;
+    ventanaActual = null;
+    if (v.el.parentNode) v.el.parentNode.removeChild(v.el);
+    if (v.op.alCerrar) v.op.alCerrar();
+  }
+
+  // ---------- borradores (lo escrito en una ventana no se pierde si se cierra sin querer) ----------
+  //
+  // Se guardan en este teléfono, por usuario, 30 minutos. Cancelar o guardar los borra.
+  // Nunca se guardan precios mínimos ni costos.
+
+  var BORRADOR_MS = 30 * 60000;
+
+  function claveBorrador(tipo, id) {
+    return 'jea_borrador:' + (estado.usuario ? estado.usuario.id : '') + ':' + tipo + ':' + (id || 'nuevo');
+  }
+
+  function leerBorrador(tipo, id) {
+    var b = leer(claveBorrador(tipo, id));
+    if (!b || !b.valores) return null;
+    if (Date.now() - (Number(b.t) || 0) > BORRADOR_MS) { escribir(claveBorrador(tipo, id), null); return null; }
+    return b;
+  }
+
+  function guardarBorrador(tipo, id, base, valores) { escribir(claveBorrador(tipo, id), { t: Date.now(), base: base || '', valores: valores }); }
+  function borrarBorrador(tipo, id) { escribir(claveBorrador(tipo, id), null); }
+
+  /** Valores con nombre de un formulario (sin los de `fuera`). */
+  function valoresForm(f, fuera) {
+    var v = {};
+    Array.prototype.forEach.call(f.elements, function (el) {
+      if (!el.name || (fuera && fuera.indexOf(el.name) >= 0)) return;
+      v[el.name] = el.value;
+    });
+    return v;
+  }
+
+  function ponerValores(f, valores) {
+    Object.keys(valores || {}).forEach(function (k) {
+      var el = f.elements.namedItem ? f.elements.namedItem(k) : f.querySelector('[name="' + k + '"]');
+      if (el && el.type !== 'hidden' && !el.disabled && !el.readOnly) el.value = valores[k];
+    });
+  }
+
+  function haceCuanto(ms) {
+    var min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (min < 1) return 'hace un momento';
+    if (min < 60) return 'hace ' + min + ' min';
+    var h = Math.round(min / 60);
+    if (h < 24) return 'hace ' + h + ' h';
+    var d = Math.round(h / 24);
+    return 'hace ' + d + (d === 1 ? ' día' : ' días');
+  }
+
+  /**
+   * Conecta un formulario de ventana con su borrador: lo recupera al abrir (con aviso),
+   * lo guarda al escribir y dice si hay cambios. `actual` es el dato guardado ahora
+   * (para avisar si cambió mientras el borrador esperaba).
+   * campos: [{ k, texto }] para mostrar las dos versiones.
+   */
+  function conBorrador(f, tipo, id, actual, campos, fuera, refrescar) {
+    var base = (actual && actual.actualizado) || '';
+    var inicial = valoresForm(f, fuera);
+    var caja = f.querySelector('.borrador-aviso');
+    var b = leerBorrador(tipo, id);
+    var r = {
+      base: base,
+      hayCambios: function () { var v = valoresForm(f, fuera); return Object.keys(v).some(function (k) { return String(v[k]) !== String(inicial[k]); }); },
+      borrar: function () { borrarBorrador(tipo, id); },
+      guardar: function () { if (r.hayCambios()) guardarBorrador(tipo, id, r.base, valoresForm(f, fuera)); else borrarBorrador(tipo, id); }
+    };
+    /** El dato cambió mientras el borrador esperaba: se muestran las dos versiones antes de guardar. */
+    function avisarCambio(ahora) {
+      var nueva = (ahora && ahora.actualizado) || '';
+      if (!caja || !f.isConnected || !b.base || !nueva || b.base === nueva) return;
+      var donde = caja.querySelector('.conflicto-caja');
+      if (!donde) return;
+      r.base = b.base; // si guarda sin decidir, el servidor también avisa
+      mostrarConflicto(donde, 'Esto cambió desde que empezaste el borrador. Revisa antes de guardar.',
+        valoresForm(f, fuera), ahora, campos, function (opcion) {
+          if (opcion === 'mio') { r.base = nueva; r.guardar(); return; }
+          borrarBorrador(tipo, id);
+          r.base = nueva;
+          ponerValores(f, aValoresForm(ahora, campos));
+          inicial = valoresForm(f, fuera);
+          caja.innerHTML = '';
+          f.dispatchEvent(new Event('input'));
+        }, 'Seguir con mi borrador');
+    }
+    if (b) {
+      ponerValores(f, b.valores);
+      if (caja) {
+        caja.innerHTML = '<div class="nota-caja">Borrador recuperado (' + esc(haceCuanto(b.t)) + ').' +
+          ' <button type="button" class="enlace" data-borrador="descartar">Descartar borrador</button><div class="conflicto-caja"></div></div>';
+        caja.querySelector('[data-borrador=descartar]').onclick = function () {
+          borrarBorrador(tipo, id);
+          r.base = base;
+          ponerValores(f, inicial);
+          caja.innerHTML = '';
+          f.dispatchEvent(new Event('input'));
+        };
+      }
+      if (id) {
+        avisarCambio(actual);
+        // Lo que hay en el teléfono puede ser viejo: se pregunta al servidor si cambió.
+        if (refrescar) refrescar().then(avisarCambio, function () {});
+      }
+    }
+    f.addEventListener('input', r.guardar);
+    f.addEventListener('change', r.guardar);
+    return r;
+  }
+
+  function aValoresForm(dato, campos) {
+    var v = {};
+    campos.forEach(function (c) { v[c.k] = dato && dato[c.k] !== undefined && dato[c.k] !== null ? String(dato[c.k]) : ''; });
+    return v;
+  }
+
+  /** Tabla con "Lo tuyo" y "Guardado ahora" (solo lo que es distinto) y dos botones. */
+  function mostrarConflicto(caja, mensaje, mio, guardado, campos, alElegir, textoMio) {
+    if (!caja) return;
+    var distintos = campos.filter(function (c) {
+      return mio[c.k] !== undefined && String(mio[c.k] === null ? '' : mio[c.k]).trim() !== String(guardado && guardado[c.k] !== undefined && guardado[c.k] !== null ? guardado[c.k] : '').trim();
+    });
+    function ver(c, v) { v = v === undefined || v === null ? '' : String(v); return c.ver ? c.ver(v) : v; }
+    caja.innerHTML = '<div class="conflicto" role="alert"><strong>' + esc(mensaje) + '</strong>' +
+      (distintos.length ? '<div class="tabla-scroll"><table><tr><th></th><th>Lo tuyo</th><th>Guardado ahora</th></tr>' + distintos.map(function (c) {
+        return '<tr><td>' + esc(c.texto) + '</td><td>' + esc(ver(c, mio[c.k])) + '</td><td>' + esc(ver(c, guardado ? guardado[c.k] : '')) + '</td></tr>';
+      }).join('') + '</table></div>' : '<p class="sub">Los campos que editas quedaron iguales.</p>') +
+      '<div class="fila"><button type="button" class="btn" data-conflicto="mio">' + esc(textoMio || 'Guardar lo mío') + '</button>' +
+      '<button type="button" class="btn sec" data-conflicto="guardado">Usar lo guardado</button></div></div>';
+    Array.prototype.forEach.call(caja.querySelectorAll('[data-conflicto]'), function (b) {
+      b.onclick = function () { var op = b.dataset.conflicto; caja.innerHTML = ''; alElegir(op); };
+    });
+  }
 
   // ---------- servidor y sesión ----------
 
@@ -509,7 +777,15 @@
   }
 
   function salir(silencioso) {
+    // Lo guardado sin señal se perdería: primero hay que enviarlo.
+    if (!silencioso && estado.usuario && pendientes().length) {
+      avisar('Tienes movimientos guardados sin señal. Conéctate para enviarlos antes de salir.', true);
+      enviarPendientes();
+      return;
+    }
     if (estado.token && !silencioso) llamar('logout').catch(function () {});
+    estado.ex = null; estado.repintar = null; exPedido = null; estado.gen++;
+    cerrarVentanaUI();
     estado.token = null; estado.usuario = null; estado.caduca = 0; estado.listo = false;
     if (escaner.abierto) cerrarEscaner(false);
     borrarDatosLocales();
@@ -534,22 +810,198 @@
   function iniciar() {
     estado.listo = false;
     if (estado.usuario.debe_cambiar === 'SI') return pantallaCambiarPin();
-    document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (NOMBRE_ROL[estado.usuario.rol] || estado.usuario.rol);
-    var menu = document.getElementById('menu');
-    menu.classList.remove('oculto');
-    pintarMenu();
+    function arriba() {
+      document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (NOMBRE_ROL[estado.usuario.rol] || estado.usuario.rol);
+      document.getElementById('menu').classList.remove('oculto');
+      pintarMenu();
+    }
+    function abrirInicio() {
+      estado.listo = true;
+      history.replaceState({ p: 'existencias', n: 0 }, '');
+      mostrar({ p: 'existencias', n: 0 });
+    }
+    arriba();
+    // Arranque rápido: con lo último guardado en el teléfono se entra al instante
+    // y los datos se actualizan solos en cuanto responde el servidor.
+    var guardado = leer(claveCache('datosBase', {}));
+    if (guardado && guardado.data && guardado.data.productos) {
+      usarBase(guardado.data);
+      usarListas(guardado.data.productos, guardado.data.ubicaciones || []);
+      arriba();
+      abrirInicio();
+      cargarBase().then(function () {
+        if (!estado.token) return;
+        if (estado.usuario.debe_cambiar === 'SI') return pantallaCambiarPin();
+        arriba();
+        if (estado.repintar) estado.repintar();
+        enviarPendientes();
+      }).catch(function () {});
+      return;
+    }
     // La tarjeta de entrada se quita de inmediato; mientras llegan los datos se ve "Cargando…".
     $vista.innerHTML = '<div class="panel"><p>Cargando…</p></div>';
     cargarBase().then(function () {
-      pintarMenu();
-      estado.listo = true;
-      history.replaceState({ p: 'existencias' }, '');
-      mostrar({ p: 'existencias' });
+      arriba();
+      abrirInicio();
+      enviarPendientes();
     }).catch(function (e) {
       if (!estado.token) return;
       $vista.innerHTML = '<div class="panel"><p>' + esc(errorTexto(e)) + '</p><button class="btn" type="button" id="reintentar">Intentar de nuevo</button></div>';
       document.getElementById('reintentar').onclick = iniciar;
     });
+  }
+
+  // ---------- existencias en memoria (rápidas y también sin señal) ----------
+  //
+  // Se piden todas de una vez en formato compacto (existenciasTodas) y se guardan en el
+  // teléfono. Al abrir la app aparecen de inmediato las últimas guardadas, con aviso de
+  // qué tan viejas son, y se actualizan solas en cuanto hay señal.
+
+  var EX_FRESCA_MS = 60000;
+  var exPedido = null;
+
+  /** Respuesta compacta del servidor → una fila por lote y ubicación. */
+  function desplegarExistencias(d) {
+    var lotes = (d && d.lotes) || [], ubic = (d && d.ubic) || [];
+    var filas = [];
+    ((d && d.filas) || []).forEach(function (f) {
+      var l = lotes[f[1]];
+      if (!l) return;
+      var F = Number(f[2]) || 0, NF = Number(f[3]) || 0;
+      if (!F && !NF) return;
+      filas.push({ ubicacion_id: ubic[f[0]], lote_id: l[0], producto_id: l[1], lote: l[2], caducidad: l[3] || '', F: F, NF: NF });
+    });
+    return filas;
+  }
+
+  function usarExistencias(d, t) {
+    estado.ex = { t: Number(t) || Date.now(), filas: desplegarExistencias(d), alDia: 0 };
+    estado.ex.filas.forEach(function (e) { estado.lotes[e.lote_id] = { lote: e.lote, caducidad: e.caducidad, producto_id: e.producto_id }; });
+  }
+
+  /** Lo último guardado en el teléfono (si aún no está en memoria). */
+  function existenciasGuardadas() {
+    if (estado.ex) return estado.ex;
+    var g = leer(claveCache('existenciasTodas', {}));
+    if (g && g.data) usarExistencias(g.data, g.fecha);
+    return estado.ex;
+  }
+
+  /** Pide existencias al servidor (una sola vez aunque varias pantallas las pidan). */
+  function cargarExistencias(forzar) {
+    existenciasGuardadas();
+    if (!forzar && estado.ex && estado.ex.alDia && Date.now() - estado.ex.alDia < EX_FRESCA_MS) return Promise.resolve(estado.ex);
+    if (exPedido) return exPedido;
+    exPedido = llamar('existenciasTodas').then(function (d) {
+      exPedido = null;
+      // Sin señal, llamar devuelve lo guardado: se queda lo que ya había, con su fecha.
+      if (estado.sinSenal && estado.ex) return estado.ex;
+      usarExistencias(d, Date.now());
+      estado.ex.alDia = Date.now();
+      // Hay un producto que este teléfono no conoce (lo dio de alta otra persona): se actualiza el catálogo.
+      var desconocido = estado.ex.filas.some(function (e) { return !productoPorId(e.producto_id); });
+      if (desconocido) return cargarBase().then(function () { return estado.ex; }, function () { return estado.ex; });
+      return estado.ex;
+    }, function (e) { exPedido = null; throw e; });
+    return exPedido;
+  }
+
+  /** Productos con existencia mínima que ya están en ella o abajo (sumando todos los almacenes y camionetas). */
+  function porResurtir() {
+    if (!estado.ex) return [];
+    var tot = {};
+    estado.ex.filas.forEach(function (e) { tot[e.producto_id] = (tot[e.producto_id] || 0) + e.F + e.NF; });
+    return estado.productos.filter(function (p) {
+      return p.activo === 'SI' && Number(p.existencia_min) > 0 && (tot[p.id] || 0) <= Number(p.existencia_min);
+    }).map(function (p) {
+      return { p: p, total: tot[p.id] || 0, min: Number(p.existencia_min) };
+    }).sort(function (a, b) { return a.total / a.min - b.total / b.min || a.p.nombre.localeCompare(b.p.nombre); });
+  }
+
+  // ---------- movimientos y conteos sin señal ----------
+  //
+  // Si no hay señal se guardan en el teléfono y se envían solos al volver.
+  // Cada uno lleva un id (cliente_id) para que el servidor no lo aplique dos veces.
+  // Si el servidor lo rechaza (por ejemplo, dejaría existencia negativa) se avisa en Existencias.
+
+  var NOMBRE_PENDIENTE = { traspasar: 'Movimiento', registrarConteo: 'Conteo' };
+  var enviandoCola = false;
+
+  function claveCola() { return 'jea_pendientes:' + (estado.usuario ? estado.usuario.id : ''); }
+  function claveProblemas() { return 'jea_problemas:' + (estado.usuario ? estado.usuario.id : ''); }
+  function pendientes() { return leer(claveCola()) || []; }
+  function problemas() { return leer(claveProblemas()) || []; }
+
+  function nuevoClienteId() {
+    var a = new Uint8Array(6);
+    crypto.getRandomValues(a);
+    return 'Q-' + Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+
+  /** Guarda con señal; sin señal lo deja en el teléfono. Devuelve { r } o { pendiente: true }. */
+  function guardarOEncolar(accion, datos, resumen) {
+    datos.cliente_id = datos.cliente_id || nuevoClienteId();
+    return llamar(accion, datos).then(function (r) { return { r: r }; }, function (e) {
+      if (!e || !e.local) throw e;
+      var cola = pendientes();
+      cola.push({ accion: accion, datos: datos, t: Date.now(), resumen: resumen || '' });
+      escribir(claveCola(), cola);
+      return { pendiente: true };
+    });
+  }
+
+  /** Envía lo pendiente, en orden. Para en cuanto falta la señal. */
+  function enviarPendientes() {
+    if (enviandoCola || !estado.token || !pendientes().length) return Promise.resolve();
+    enviandoCola = true;
+    var enviados = 0;
+    function siguiente() {
+      var cola = pendientes();
+      if (!cola.length) return Promise.resolve();
+      var x = cola[0];
+      return llamar(x.accion, x.datos).then(function () {
+        enviados++;
+        escribir(claveCola(), pendientes().slice(1));
+        return siguiente();
+      }, function (e) {
+        if (e && e.local) return; // sin señal otra vez: se queda para después
+        if (e && e.codigo === 'SESION') return;
+        escribir(claveCola(), pendientes().slice(1));
+        var lista = problemas();
+        lista.push({ t: x.t, que: NOMBRE_PENDIENTE[x.accion] || 'Movimiento', resumen: x.resumen || '', mensaje: errorTexto(e) });
+        escribir(claveProblemas(), lista.slice(-20));
+        return siguiente();
+      });
+    }
+    return siguiente().then(function () {
+      enviandoCola = false;
+      if (enviados) {
+        avisar(enviados === 1 ? 'Se envió 1 movimiento guardado sin señal.' : 'Se enviaron ' + enviados + ' movimientos guardados sin señal.');
+        return cargarExistencias(true).catch(function () {});
+      }
+    }, function () { enviandoCola = false; }).then(function () { if (estado.repintar) estado.repintar(); });
+  }
+
+  /** Aviso de pendientes y problemas (arriba de Existencias). */
+  function pintarPendientes(caja) {
+    if (!caja) return;
+    var n = pendientes().length, prob = problemas();
+    caja.innerHTML = (n ? '<div class="nota-caja">' + (n === 1 ? '1 movimiento guardado sin señal' : n + ' movimientos guardados sin señal') +
+      ': se envían solos al volver la señal. Todavía no se ven en la lista.</div>' : '') +
+      (prob.length ? '<div class="conflicto" role="alert"><strong>' + (prob.length === 1 ? 'Un movimiento hecho sin señal no se pudo aplicar' : prob.length + ' movimientos hechos sin señal no se pudieron aplicar') + '</strong>' +
+        '<ul class="lista">' + prob.map(function (p) {
+          return '<li>' + esc(p.que) + ' del ' + esc(fechaHora(fechaLocal(p.t))) + (p.resumen ? ': ' + esc(p.resumen) : '') + '<div class="sub">' + esc(p.mensaje) + '</div></li>';
+        }).join('') + '</ul><p class="sub">Revisa las existencias y vuelve a capturarlo si hace falta.</p>' +
+        '<button type="button" class="btn sec" id="probEntendido">Entendido</button></div>' : '');
+    var b = document.getElementById('probEntendido');
+    if (b) b.onclick = function () { escribir(claveProblemas(), null); pintarPendientes(caja); };
+  }
+
+  /** Milisegundos → "AAAA-MM-DDTHH:MM" en hora del teléfono. */
+  function fechaLocal(ms) {
+    var d = new Date(Number(ms) || 0);
+    function dos(n) { return ('0' + n).slice(-2); }
+    return d.getFullYear() + '-' + dos(d.getMonth() + 1) + '-' + dos(d.getDate()) + 'T' + dos(d.getHours()) + ':' + dos(d.getMinutes());
   }
 
   // ---------- existencias ----------
@@ -563,6 +1015,9 @@
     { id: 'd90', texto: '61 a 90 días', entra: function (d) { return d !== null && d > 60 && d <= 90; } }
   ];
 
+  // Cuántas tarjetas se dibujan a la vez (el resto al bajar).
+  var BLOQUE = 40;
+
   /** Cantidad en piezas, y si el producto viene en caja, también en cajas + sueltas. */
   function cantidadTexto(n, producto) {
     var pc = Number(producto && producto.piezas_caja) || 1;
@@ -571,27 +1026,97 @@
     return n + ' <span class="sub">(' + cajas + (cajas === 1 ? ' caja' : ' cajas') + (sueltas ? ' + ' + sueltas : '') + ')</span>';
   }
 
+  /**
+   * Dibuja una lista larga por bloques: los primeros al instante y el resto al bajar
+   * (o con "Mostrar más"). `tarjeta(item)` devuelve el HTML de un elemento.
+   */
+  function listaPorBloques(ul, mas, items, tarjeta, vacio, alDibujar) {
+    var hechos = 0;
+    var observador = null;
+    function dibujar() {
+      var hasta = Math.min(items.length, hechos + BLOQUE);
+      var html = '';
+      for (var i = hechos; i < hasta; i++) html += tarjeta(items[i]);
+      if (hechos === 0) ul.innerHTML = items.length ? html : '<li>' + esc(vacio) + '</li>';
+      else ul.insertAdjacentHTML('beforeend', html);
+      hechos = hasta;
+      if (alDibujar) alDibujar();
+      var faltan = items.length - hechos;
+      mas.innerHTML = faltan > 0 ? '<button type="button" class="btn sec mas">Mostrar más (' + faltan + ')</button>' : '';
+      if (faltan > 0) {
+        var b = mas.querySelector('button');
+        b.onclick = dibujar;
+        if (typeof IntersectionObserver === 'function') {
+          if (observador) observador.disconnect();
+          observador = new IntersectionObserver(function (ent) {
+            if (ent.some(function (x) { return x.isIntersecting; }) && b.isConnected) { observador.disconnect(); dibujar(); }
+          }, { rootMargin: '400px' });
+          observador.observe(b);
+        }
+      } else if (observador) observador.disconnect();
+    }
+    dibujar();
+  }
+
   function vistaExistencias(st) {
     st = st || {};
     var gen = estado.gen;
     var tramo = TRAMOS.some(function (t) { return t.id === st.tramo; }) ? st.tramo : 'todos';
+    var conResurtir = estado.usuario && estado.usuario.rol !== 'VENDEDOR';
+    var verResurtir = !!st.resurtir;
     $vista.innerHTML =
-      '<h2>Existencias</h2><div class="panel">' +
+      '<h2>Existencias</h2><div id="exEstado" class="sub estado-datos" role="status"></div><div id="exPend"></div><div class="panel">' +
       buscador('exBus', 'exEsc', st.q) +
       '<label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select>' +
       '<div id="exTramos" class="tramos" role="group" aria-label="Filtrar por caducidad"></div></div>' +
-      '<ul id="exLista" class="lista"><li>Cargando…</li></ul>';
-    var datos = null;
+      (conResurtir ? '<div id="exResurtir"></div>' : '') +
+      '<ul id="exLista" class="lista"><li>Cargando…</li></ul><div id="exMas"></div>';
+
+    function pintarEstado() {
+      var el = document.getElementById('exEstado');
+      if (!el || !vigente(gen)) return;
+      var t = '';
+      if (estado.ex) {
+        var viejo = Date.now() - estado.ex.t > 2 * 60000;
+        t = viejo || estado.sinSenal ? 'Existencias de ' + haceCuanto(estado.ex.t) : 'Existencias al día';
+      }
+      if (exPedido) t = (t ? t + ' · ' : '') + 'Actualizando…';
+      el.textContent = t;
+    }
+
+    function pintarResurtir() {
+      var caja = document.getElementById('exResurtir');
+      if (!caja) return;
+      var lista = porResurtir();
+      if (!lista.length) { caja.innerHTML = ''; return; }
+      caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">Por resurtir <b>' + lista.length + '</b></button>' +
+        (verResurtir ? '<div class="panel caja-desliza"><p class="sub">Productos que ya llegaron a su existencia mínima (sumando almacenes y camionetas).</p><ul class="lista" id="exResLista">' + lista.map(function (x) {
+          return '<li><strong>' + esc(x.p.nombre) + '</strong> <span class="sub">' + esc(x.p.sku) + '</span><div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, x.p) + '</b></span><span>Mínimo: <b>' + cantidadTexto(x.min, x.p) + '</b></span></div></li>';
+        }).join('') + '</ul></div>' : '');
+      document.getElementById('exResBtn').onclick = function () { verResurtir = !verResurtir; recordar({ resurtir: verResurtir }); pintarResurtir(); };
+    }
+
     function pintar() {
-      if (!datos || !vigente(gen)) return;
-      var q = document.getElementById('exBus').value.trim().toLowerCase();
-      var buscadas = datos.filter(function (e) {
-        var p = productoPorId(e.producto_id);
-        return !q || textoBusqueda(e.producto, e.sku, p && p.codigo_barras).indexOf(q) >= 0;
-      });
-      // Conteo de lotes en cada tramo (con la ubicación y la búsqueda actuales).
+      if (!vigente(gen)) return;
+      pintarEstado();
+      pintarPendientes(document.getElementById('exPend'));
+      if (!estado.ex) return;
+      pintarResurtir();
+      var ub = document.getElementById('exUb').value;
+      var q = document.getElementById('exBus').value.trim();
+      var nombresUb = {};
+      estado.ubicaciones.forEach(function (u) { nombresUb[u.id] = u.nombre; });
+      var filas = estado.ex.filas.filter(function (e) { return !ub || e.ubicacion_id === ub; });
+      var rango = null;
+      if (q) {
+        // Búsqueda flexible: los productos más parecidos primero.
+        rango = {};
+        buscarProductos(q).forEach(function (p, i) { rango[p.id] = i; });
+        filas = filas.filter(function (e) { return rango[e.producto_id] !== undefined; });
+      }
       document.getElementById('exTramos').innerHTML = TRAMOS.map(function (t) {
-        var n = buscadas.filter(function (e) { return t.entra(diasParaCaducar(e.caducidad)); }).length;
+        var n = 0;
+        filas.forEach(function (e) { if (t.entra(diasParaCaducar(e.caducidad))) n++; });
         return '<button type="button" class="tramo tramo-' + t.id + (t.id === tramo ? ' activo' : '') + '" data-tramo="' + t.id + '" aria-pressed="' + (t.id === tramo) + '">' +
           esc(t.texto) + ' <b>' + n + '</b></button>';
       }).join('');
@@ -599,34 +1124,33 @@
         b.onclick = function () { tramo = b.dataset.tramo; recordar({ tramo: tramo }); pintar(); };
       });
       var def = TRAMOS.filter(function (t) { return t.id === tramo; })[0];
-      var filas = buscadas.filter(function (e) { return def.entra(diasParaCaducar(e.caducidad)); });
-      // En un tramo, primero lo que caduca antes.
-      if (tramo !== 'todos') filas.sort(function (a, b) {
-        if (a.caducidad !== b.caducidad) return a.caducidad < b.caducidad ? -1 : 1;
-        return a.producto.localeCompare(b.producto);
+      filas = filas.filter(function (e) { return def.entra(diasParaCaducar(e.caducidad)); });
+      var ordenUb = {};
+      estado.ubicaciones.forEach(function (u, i) { ordenUb[u.id] = i; });
+      function nombre(e) { var p = productoPorId(e.producto_id); return p ? p.nombre : ''; }
+      filas.sort(function (a, b) {
+        // En un tramo, primero lo que caduca antes; con búsqueda, lo más parecido.
+        if (tramo !== 'todos' && a.caducidad !== b.caducidad) return a.caducidad < b.caducidad ? -1 : 1;
+        if (rango && rango[a.producto_id] !== rango[b.producto_id]) return rango[a.producto_id] - rango[b.producto_id];
+        var na = nombre(a), nb = nombre(b);
+        if (na !== nb) return na.localeCompare(nb);
+        if (a.ubicacion_id !== b.ubicacion_id) return (ordenUb[a.ubicacion_id] || 0) - (ordenUb[b.ubicacion_id] || 0);
+        return a.caducidad < b.caducidad ? -1 : (a.caducidad > b.caducidad ? 1 : 0);
       });
-      document.getElementById('exLista').innerHTML = filas.length ? filas.map(function (e) {
+      listaPorBloques(document.getElementById('exLista'), document.getElementById('exMas'), filas, function (e) {
         var p = productoPorId(e.producto_id);
-        return '<li class="clic" data-lote="' + esc(e.lote_id) + '"><strong>' + esc(e.producto) + '</strong> <span class="sub">' + esc(e.sku) + '</span>' +
-          '<div class="sub">' + esc(e.ubicacion) + ' · Lote ' + esc(e.lote) + ' ' + etiquetaCaducidad(e.caducidad) + '</div>' +
-          '<div class="cant"><span>Facturado: <b>' + cantidadTexto(Number(e.cant_facturada) || 0, p) + '</b></span><span>No facturado: <b>' + cantidadTexto(Number(e.cant_no_facturada) || 0, p) + '</b></span></div></li>';
-      }).join('') : '<li>No hay existencias con ese filtro.</li>';
-      Array.prototype.forEach.call(document.querySelectorAll('#exLista li[data-lote]'), function (li) {
-        li.onclick = function () { abrir({ p: 'historial', lote: li.dataset.lote }); };
+        return '<li class="clic" data-lote="' + esc(e.lote_id) + '"><strong>' + esc(p ? p.nombre : 'Producto') + '</strong> <span class="sub">' + esc(p ? p.sku : '') + '</span>' +
+          '<div class="sub">' + esc(nombresUb[e.ubicacion_id] || '') + ' · Lote ' + esc(e.lote) + ' ' + etiquetaCaducidad(e.caducidad) + '</div>' +
+          '<div class="cant"><span>Facturado: <b>' + cantidadTexto(e.F, p) + '</b></span><span>No facturado: <b>' + cantidadTexto(e.NF, p) + '</b></span></div></li>';
+      }, 'No hay existencias con ese filtro.', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('#exLista li[data-lote]'), function (li) {
+          if (!li.onclick) li.onclick = function () { abrir({ p: 'historial', lote: li.dataset.lote }); };
+        });
       });
     }
-    function cargar() {
-      var ub = document.getElementById('exUb').value;
-      recordar({ ub: ub });
-      llamar('existencias', { ubicacion_id: ub }).then(function (r) {
-        if (!vigente(gen)) return;
-        datos = r;
-        // Para que el historial muestre de inmediato de qué lote se trata.
-        r.forEach(function (e) { estado.lotes[e.lote_id] = { producto: e.producto, sku: e.sku, lote: e.lote, caducidad: e.caducidad, producto_id: e.producto_id }; });
-        pintar();
-      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
-    }
-    document.getElementById('exUb').onchange = cargar;
+
+    estado.repintar = pintar;
+    document.getElementById('exUb').onchange = function () { recordar({ ub: this.value }); pintar(); };
     document.getElementById('exBus').oninput = function () { recordar({ q: this.value }); pintar(); };
     conEscaner('exEsc', function (codigo) {
       if (!vigente(gen)) return;
@@ -637,10 +1161,22 @@
       pintar();
       if (!p) avisar('Ningún producto tiene el código ' + codigo + '.', true);
     });
-    cargar();
+    existenciasGuardadas();
+    pintar();
+    // Al abrir Existencias siempre se piden las del momento (lo guardado ya se ve mientras tanto).
+    var pedido = cargarExistencias(true);
+    pintarEstado();
+    pedido.then(function () { if (vigente(gen)) pintar(); }).catch(function (e) {
+      if (!vigente(gen)) return;
+      pintarEstado();
+      if (estado.ex) return avisarError(e);
+      document.getElementById('exLista').innerHTML = '<li>' + esc(errorTexto(e)) + '<button class="btn sec" type="button" id="exOtraVez">Intentar de nuevo</button></li>';
+      document.getElementById('exOtraVez').onclick = function () { mostrar(history.state); };
+    });
+    enviarPendientes();
   }
 
-  var TIPO_MOV = { CONTEO: 'Conteo', TRASPASO: 'Traspaso', DEVOLUCION: 'Devolución' };
+  var TIPO_MOV = { CONTEO: 'Conteo', TRASPASO: 'Traspaso', DEVOLUCION: 'Devolución', ENTRADA: 'Entrada' };
 
   function conSigno(n) { n = Number(n) || 0; return n > 0 ? '+' + n : (n < 0 ? '−' + Math.abs(n) : '0'); }
 
@@ -660,12 +1196,13 @@
   function verHistorial(loteId) {
     var gen = estado.gen;
     var info = estado.lotes[loteId];
+    var p = info ? productoPorId(info.producto_id) : null;
     $vista.innerHTML = '<h2>Historial del lote</h2><button class="btn sec" id="volver" type="button">Volver</button>' +
-      (info ? '<div class="panel"><strong>' + esc(info.producto) + '</strong> <span class="sub">' + esc(info.sku) + '</span><div class="sub">Lote ' + esc(info.lote) + ' ' + etiquetaCaducidad(info.caducidad) + '</div></div>' : '') +
-      '<ul id="hist" class="lista"><li>Cargando…</li></ul>';
+      (info ? '<div class="panel"><strong>' + esc(p ? p.nombre : 'Producto') + '</strong> <span class="sub">' + esc(p ? p.sku : '') + '</span><div class="sub">Lote ' + esc(info.lote) + ' ' + etiquetaCaducidad(info.caducidad) + '</div></div>' : '') +
+      '<ul id="hist" class="lista"><li>Cargando…</li></ul><div id="histMas"></div>';
     document.getElementById('volver').onclick = function () { regresar('existencias'); };
     function pintar(r) {
-      document.getElementById('hist').innerHTML = r.length ? r.map(tarjetaMovimiento).join('') : '<li>Sin movimientos.</li>';
+      listaPorBloques(document.getElementById('hist'), document.getElementById('histMas'), r, tarjetaMovimiento, 'Sin movimientos.');
     }
     // Lo último que se vio de este lote aparece de inmediato; luego se actualiza.
     var guardado = leer(claveCache('historialLote', { lote_id: loteId }));
@@ -690,22 +1227,23 @@
     $vista.innerHTML = '<h2>Catálogo</h2>' +
       '<div class="panel">' + buscador('catBus', 'catEsc', st.q) + '</div>' +
       (editar ? '<button class="btn" id="nuevoP" type="button">Agregar producto</button>' : '') +
-      '<ul id="catLista" class="lista"></ul>';
+      '<ul id="catLista" class="lista"></ul><div id="catMas"></div>';
     function pintar() {
       if (!vigente(gen)) return;
-      var q = document.getElementById('catBus').value.trim().toLowerCase();
-      var lista = estado.productos.filter(function (p) { return !q || textoBusqueda(p.nombre, p.sku, p.codigo_barras).indexOf(q) >= 0; });
-      document.getElementById('catLista').innerHTML = lista.length ? lista.map(function (p) {
+      var lista = buscarProductos(document.getElementById('catBus').value);
+      listaPorBloques(document.getElementById('catLista'), document.getElementById('catMas'), lista, function (p) {
         var pc = Number(p.piezas_caja) || 1;
         return '<li' + (editar ? ' class="clic" data-id="' + esc(p.id) + '"' : '') + '><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
           '<div class="sub">' + esc([p.presentacion, p.categoria, pc > 1 ? pc + ' piezas por caja' : ''].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div>' +
           (Number(p.precio_general) || Number(p.precio_caja_general) ? '<div class="sub">Precio: ' + esc(dinero(p.precio_general)) + ' pieza' + (pc > 1 && Number(p.precio_caja_general) ? ' · ' + esc(dinero(p.precio_caja_general)) + ' caja' : '') + '</div>' : '') + '</li>';
-      }).join('') : '<li>No hay productos con esa búsqueda.</li>';
-      Array.prototype.forEach.call(document.querySelectorAll('#catLista li[data-id]'), function (li) {
-        li.onclick = function () { abrir({ p: 'producto', id: li.dataset.id }); };
+      }, 'No hay productos con esa búsqueda.', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('#catLista li[data-id]'), function (li) {
+          if (!li.onclick) li.onclick = function () { formProducto(li.dataset.id); };
+        });
       });
     }
-    if (editar) document.getElementById('nuevoP').onclick = function () { abrir({ p: 'producto', id: '' }); };
+    estado.repintar = pintar;
+    if (editar) document.getElementById('nuevoP').onclick = function () { formProducto(''); };
     document.getElementById('catBus').oninput = function () { recordar({ q: this.value }); pintar(); };
     conEscaner('catEsc', function (codigo) {
       if (!vigente(gen)) return;
@@ -732,37 +1270,70 @@
     return { errores: errores, avisos: avisos, piezas: pc };
   }
 
-  function formProducto(id) {
-    var gen = estado.gen;
-    var p = estado.productos.filter(function (x) { return x.id === id; })[0] || { requiere_lote: 'SI', activo: 'SI', unidad: 'PZA', piezas_caja: 1 };
+  var SI_NO = { SI: 'Sí', NO: 'No' };
+  // Campos del producto que se comparan si otra persona lo cambió mientras lo editabas.
+  var CAMPOS_PRODUCTO = [
+    { k: 'sku', texto: 'Clave' }, { k: 'nombre', texto: 'Nombre' }, { k: 'codigo_barras', texto: 'Código de barras' },
+    { k: 'presentacion', texto: 'Presentación' }, { k: 'unidad', texto: 'Unidad' }, { k: 'categoria', texto: 'Categoría' },
+    { k: 'piezas_caja', texto: 'Piezas por caja' }, { k: 'existencia_min', texto: 'Existencia mínima' },
+    { k: 'precio_general', texto: 'Precio por pieza' }, { k: 'precio_caja_general', texto: 'Precio por caja' },
+    { k: 'requiere_lote', texto: 'Lleva lote', ver: function (v) { return SI_NO[v] || v; } },
+    { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
+  ];
+
+  /**
+   * Alta o edición de un producto en una ventana. op: { inicial: valores para uno nuevo,
+   * alGuardar(producto) }. Con permiso, también los precios mínimos (se piden aparte).
+   */
+  function formProducto(id, op) {
+    op = op || {};
+    var p = productoPorId(id) || Object.assign({ requiere_lote: 'SI', activo: 'SI', unidad: 'PZA', piezas_caja: 1 }, op.inicial || {});
+    if (!id) id = '';
     var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
     var verCostos = puedeP('costos', 'VER'), editarCostos = puedeP('costos', 'EDITAR');
     var desactivar = puedeP('borrar', 'EDITAR');
     var pc = Number(p.piezas_caja) || 1;
+    var minimosListos = !verCostos || !id;
     function precio(nombre, valor) { return '<input name="' + nombre + '" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(Number(valor) ? Number(valor) : '') + '">'; }
-    $vista.innerHTML = '<h2>' + (id ? 'Editar producto' : 'Nuevo producto') + '</h2><form id="fProd" class="panel">' +
-      '<input type="hidden" name="id" value="' + esc(p.id || '') + '">' +
-      '<label>Clave (SKU)</label><input name="sku" required value="' + esc(p.sku || '') + '">' +
-      '<label>Nombre</label><input name="nombre" required value="' + esc(p.nombre || '') + '">' +
-      '<label for="fpCodigo">Código de barras (uno por producto)</label><div class="buscador"><input id="fpCodigo" name="codigo_barras" inputmode="numeric" autocomplete="off" maxlength="40" value="' + esc(p.codigo_barras || '') + '">' + botonEscaner('fpEsc') + '</div>' +
-      '<div id="fpCodAviso" class="sub"></div>' +
-      '<label>Presentación</label><input name="presentacion" value="' + esc(p.presentacion || '') + '">' +
-      '<div class="fila"><div><label>Unidad</label><input name="unidad" value="' + esc(p.unidad || '') + '"></div>' +
-      '<div><label>Categoría</label><input name="categoria" value="' + esc(p.categoria || '') + '"></div></div>' +
-      '<label for="fpPiezas">Piezas por caja</label><input id="fpPiezas" name="piezas_caja" type="number" min="1" step="1" inputmode="numeric" value="' + esc(pc) + '">' +
-      '<p class="sub">Las existencias se guardan en piezas. Si viene en caja, al mover o contar puedes poner cajas y piezas sueltas.</p>' +
-      '<h3>Precios</h3>' +
-      '<div class="fila"><div><label>General por pieza</label>' + precio('precio_general', p.precio_general) + '</div>' +
-      '<div class="solo-caja"><label>General por caja</label>' + precio('precio_caja_general', p.precio_caja_general) + '</div></div>' +
-      (verCostos ? '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
-        '<div class="solo-caja"><label>Mínimo por caja</label><input name="precio_min_caja" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
-        '<p class="sub">El mínimo es lo más bajo que un vendedor puede dar. Solo lo ve quien tiene permiso.</p>' : '') +
-      '<div id="fpPrecios" class="sub"></div>' +
-      '<div class="fila"><div><label>Lleva lote y caducidad</label><select name="requiere_lote">' + opciones(sn, p.requiere_lote) + '</select></div>' +
-      (desactivar || p.activo !== 'SI' ? '<div><label>Activo</label><select name="activo"' + (desactivar ? '' : ' disabled') + '>' + opciones(sn, p.activo) + '</select></div>' : '') + '</div>' +
-      '<button class="btn" type="submit">Guardar</button><button class="btn sec" type="button" id="cancelar">Cancelar</button></form>';
-    var f = document.getElementById('fProd');
-    document.getElementById('cancelar').onclick = function () { regresar('catalogo'); };
+    var cuerpo = ventana({
+      titulo: id ? 'Editar producto' : 'Nuevo producto',
+      html: '<form id="fProd">' +
+        '<div class="borrador-aviso"></div><div id="fpConflicto"></div>' +
+        '<input type="hidden" name="id" value="' + esc(p.id || '') + '">' +
+        '<label>Clave (SKU)</label><input name="sku" required maxlength="40" value="' + esc(p.sku || '') + '">' +
+        '<label>Nombre</label><input name="nombre" required maxlength="120" value="' + esc(p.nombre || '') + '">' +
+        '<label for="fpCodigo">Código de barras (uno por producto)</label><div class="buscador"><input id="fpCodigo" name="codigo_barras" inputmode="numeric" autocomplete="off" maxlength="40" value="' + esc(p.codigo_barras || '') + '">' + botonEscaner('fpEsc') + '</div>' +
+        '<div id="fpCodAviso" class="sub"></div>' +
+        '<label>Presentación</label><input name="presentacion" maxlength="80" value="' + esc(p.presentacion || '') + '">' +
+        '<div class="fila"><div><label>Unidad</label><input name="unidad" maxlength="20" value="' + esc(p.unidad || '') + '"></div>' +
+        '<div><label>Categoría</label><input name="categoria" maxlength="60" value="' + esc(p.categoria || '') + '"></div></div>' +
+        '<div class="fila"><div><label for="fpPiezas">Piezas por caja</label><input id="fpPiezas" name="piezas_caja" type="number" min="1" step="1" inputmode="numeric" value="' + esc(pc) + '"></div>' +
+        '<div><label for="fpMin">Existencia mínima (piezas)</label><input id="fpMin" name="existencia_min" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(p.existencia_min) ? Number(p.existencia_min) : '') + '" placeholder="Sin alerta"></div></div>' +
+        '<p class="sub">Las existencias se guardan en piezas. Si viene en caja, al mover o contar puedes poner cajas y piezas sueltas. Con existencia mínima, avisa "Por resurtir" cuando el total de almacenes y camionetas llega a ella.</p>' +
+        '<h3>Precios</h3>' +
+        '<div class="fila"><div><label>General por pieza</label>' + precio('precio_general', p.precio_general) + '</div>' +
+        '<div class="solo-caja"><label>General por caja</label>' + precio('precio_caja_general', p.precio_caja_general) + '</div></div>' +
+        (verCostos ? '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
+          '<div class="solo-caja"><label>Mínimo por caja</label><input name="precio_min_caja" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
+          '<p class="sub">El mínimo es lo más bajo que un vendedor puede dar. Solo lo ve quien tiene permiso.</p>' : '') +
+        '<div id="fpPrecios" class="sub"></div>' +
+        '<div class="fila"><div><label>Lleva lote y caducidad</label><select name="requiere_lote">' + opciones(sn, p.requiere_lote) + '</select></div>' +
+        (desactivar || p.activo !== 'SI' ? '<div><label>Activo</label><select name="activo"' + (desactivar ? '' : ' disabled') + '>' + opciones(sn, p.activo) + '</select></div>' : '') + '</div>' +
+        '<div class="fila botones"><button class="btn sec" type="button" id="cancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
+      hayCambios: function () { return br.hayCambios() || minimosCambiados(); },
+      alDescartar: function () { br.borrar(); }
+    });
+    var f = cuerpo.querySelector('#fProd');
+    var minimosIniciales = {};
+    function minimosCambiados() {
+      return Array.prototype.some.call(f.querySelectorAll('[name=precio_min_pieza], [name=precio_min_caja]'), function (el) {
+        return !el.disabled && String(el.value) !== String(minimosIniciales[el.name] || '');
+      });
+    }
+    // El borrador no guarda los precios mínimos.
+    var br = conBorrador(f, 'producto', id, id ? p : null, CAMPOS_PRODUCTO, ['precio_min_pieza', 'precio_min_caja', 'id'],
+      function () { return cargarBase().then(function () { return productoPorId(id); }); });
+    document.getElementById('cancelar').onclick = function () { pedirCerrar(false); };
 
     function actualizar() {
       var r = revisarPreciosForm(f);
@@ -774,8 +1345,12 @@
       document.getElementById('fpCodAviso').textContent = otro && otro.id !== p.id && otro.codigo_barras ? 'Ese código ya es de ' + otro.nombre + '.' : '';
       return r;
     }
-    f.oninput = actualizar;
-    conEscaner('fpEsc', function (codigo) { if (!vigente(gen)) return; document.getElementById('fpCodigo').value = codigo; actualizar(); });
+    f.addEventListener('input', actualizar);
+    conEscaner('fpEsc', function (codigo) {
+      if (!document.getElementById('fpCodigo')) return;
+      document.getElementById('fpCodigo').value = codigo;
+      f.dispatchEvent(new Event('input'));
+    });
     actualizar();
 
     // Los mínimos se piden aparte (van cifrados y solo con permiso).
@@ -784,32 +1359,64 @@
       var listos = function (d) {
         Array.prototype.forEach.call(mins, function (el) {
           el.value = d && Number(d[el.name]) ? Number(d[el.name]) : '';
+          minimosIniciales[el.name] = el.value;
           el.placeholder = '';
           // Sin permiso de editar costos se ven pero no se mandan.
           el.disabled = !editarCostos;
           el.readOnly = !editarCostos;
         });
+        minimosListos = true;
         actualizar();
       };
       if (!id) listos(null);
-      else llamar('detalleProducto', { id: id }).then(function (d) { if (vigente(gen)) listos(d); }).catch(function (e) {
-        if (!vigente(gen)) return;
+      else llamar('detalleProducto', { id: id }).then(function (d) { if (f.isConnected) listos(d); }).catch(function (e) {
+        if (!f.isConnected) return;
         // Si no llegan, no se mandan (así no se borran).
         Array.prototype.forEach.call(mins, function (el) { el.placeholder = 'No se pudo cargar'; });
         avisarError(e);
       });
     }
 
-    f.onsubmit = function (ev) {
-      ev.preventDefault();
+    function enviar(forzar) {
       var r = actualizar();
       if (r.errores.length) return avisar(r.errores[0], true);
+      var datos = formulario('fProd');
+      if (!minimosListos) { delete datos.precio_min_pieza; delete datos.precio_min_caja; }
+      if (id) datos.base_actualizado = br.base;
+      if (forzar) datos.forzar = true;
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
-      llamar('guardarProducto', formulario('fProd')).then(function (g) {
+      var guardado;
+      llamar('guardarProducto', datos).then(function (g) {
+        guardado = g;
+        br.borrar();
         avisar(g && g.avisos && g.avisos.length ? 'Producto guardado. ' + g.avisos.join(' ') : 'Producto guardado.');
         return cargarBase();
-      }).then(function () { if (vigente(gen)) regresar('catalogo'); }).catch(function (e) { enviando(b, false); avisarError(e); });
-    };
+      }).then(function () {
+        cerrarVentana(false, function () {
+          var nuevo = productoPorId(guardado && guardado.id) || guardado;
+          if (op.alGuardar) op.alGuardar(nuevo);
+          else if (estado.repintar) estado.repintar();
+        });
+      }).catch(function (e) {
+        enviando(b, false);
+        if (e && e.codigo === 'CONFLICTO' && f.isConnected) {
+          // Otra persona lo guardó mientras lo editabas: se muestran las dos versiones.
+          var caja = document.getElementById('fpConflicto');
+          mostrarConflicto(caja, errorTexto(e), valoresForm(f), e.actual || {}, CAMPOS_PRODUCTO, function (opcion) {
+            if (opcion === 'mio') return enviar(true);
+            ponerValores(f, aValoresForm(e.actual || {}, CAMPOS_PRODUCTO));
+            br.base = (e.actual && e.actual.actualizado) || br.base;
+            br.borrar();
+            actualizar();
+          });
+          caja.scrollIntoView && caja.scrollIntoView({ block: 'nearest' });
+          return;
+        }
+        avisarError(e);
+      });
+    }
+    f.onsubmit = function (ev) { ev.preventDefault(); enviar(false); };
+    return f;
   }
 
   /**
@@ -874,18 +1481,27 @@
       sel.innerHTML = '<option value="">Automático (primero el que caduca antes)</option>';
       document.getElementById('movDisp').textContent = '';
       if (!prod || !origen) return;
-      llamar('existencias', { ubicacion_id: origen, producto_id: prod }).then(function (r) {
-        if (!vigente(gen)) return;
+      // Los lotes salen de las existencias en memoria (al instante y también sin señal).
+      function pintarLotes() {
+        if (!vigente(gen) || document.getElementById('movProd').value !== prod || document.getElementById('movOrigen').value !== origen) return;
+        var antes = sel.value;
+        sel.innerHTML = '<option value="">Automático (primero el que caduca antes)</option>';
         var tf = 0, tnf = 0;
-        r.forEach(function (e) {
-          tf += e.cant_facturada; tnf += e.cant_no_facturada;
-          var o = document.createElement('option');
-          o.value = e.lote_id;
-          o.textContent = 'Lote ' + e.lote + ' · cad. ' + (e.caducidad || 's/f') + ' · F ' + e.cant_facturada + ' / NF ' + e.cant_no_facturada;
-          sel.appendChild(o);
-        });
-        document.getElementById('movDisp').textContent = 'Disponible en el origen: facturado ' + tf + ', no facturado ' + tnf + ' piezas.';
-      }).catch(function (e) { if (vigente(gen)) avisarError(e); });
+        estado.ex.filas.filter(function (e) { return e.ubicacion_id === origen && e.producto_id === prod; })
+          .sort(function (a, b) { return (a.caducidad || '9999') < (b.caducidad || '9999') ? -1 : 1; })
+          .forEach(function (e) {
+            tf += e.F; tnf += e.NF;
+            var o = document.createElement('option');
+            o.value = e.lote_id;
+            o.textContent = 'Lote ' + e.lote + ' · cad. ' + (e.caducidad || 's/f') + ' · F ' + e.F + ' / NF ' + e.NF;
+            sel.appendChild(o);
+          });
+        if (antes && Array.prototype.some.call(sel.options, function (o) { return o.value === antes; })) sel.value = antes;
+        document.getElementById('movDisp').textContent = 'Disponible en el origen: facturado ' + tf + ', no facturado ' + tnf + ' piezas' +
+          (Date.now() - estado.ex.t > 2 * 60000 ? ' (existencias de ' + haceCuanto(estado.ex.t) + ').' : '.');
+      }
+      if (existenciasGuardadas()) pintarLotes();
+      cargarExistencias(false).then(pintarLotes).catch(function (e) { if (vigente(gen) && !estado.ex) avisarError(e); });
     }
     ['movOrigen', 'movProd'].forEach(function (id) { document.getElementById(id).onchange = cargarLotes; });
     f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'mov', productoPorId(document.getElementById('movProd').value)); };
@@ -899,15 +1515,23 @@
       if (!datos.origen_id || !datos.destino_id) return avisar('Elige de dónde y a dónde.', true);
       if (datos.origen_id === datos.destino_id) return avisar('El origen y el destino son el mismo.', true);
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
-      llamar('traspasar', datos).then(function (r) {
+      var prod = productoPorId(datos.producto_id);
+      var resumen = (prod ? prod.nombre : 'Producto') + ': de ' + nombreUbicacion(datos.origen_id) + ' a ' + nombreUbicacion(datos.destino_id);
+      guardarOEncolar('traspasar', datos, resumen).then(function (x) {
         if (!vigente(gen)) return;
         enviando(b, false);
+        limpiarCantidades(f);
+        if (x.pendiente) {
+          avisar('Sin señal: se guardó en el teléfono y se envía solo al volver la señal.');
+          document.getElementById('movRes').innerHTML = '<div class="nota-caja">Guardado en el teléfono (sin señal): ' + esc(resumen) + '. Se envía solo al volver la señal.</div>';
+          return;
+        }
+        var r = x.r;
         avisar('Movimiento guardado.');
-        document.getElementById('movRes').innerHTML = '<div class="resumen">Folio ' + esc(r.folio) + ':<br>' + r.lineas.map(function (l) {
+        document.getElementById('movRes').innerHTML = '<div class="resumen">Folio ' + esc(r.folio) + ':<br>' + (r.lineas || []).map(function (l) {
           return 'Lote ' + esc(l.lote) + ' (cad. ' + esc(l.caducidad || 's/f') + ') · F ' + esc(l.cant_facturada) + ' · NF ' + esc(l.cant_no_facturada);
         }).join('<br>') + '</div>';
-        limpiarCantidades(f);
-        cargarLotes();
+        cargarExistencias(true).then(cargarLotes, function () {});
       }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
   }
@@ -987,15 +1611,404 @@
     f.onsubmit = function (ev) {
       ev.preventDefault();
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
-      llamar('registrarConteo', formulario('fCon')).then(function (r) {
+      var datos = formulario('fCon');
+      var prod = productoPorId(datos.producto_id);
+      var resumen = (prod ? prod.nombre : 'Producto') + (datos.lote ? ', lote ' + datos.lote : '') + ' en ' + nombreUbicacion(datos.ubicacion_id);
+      guardarOEncolar('registrarConteo', datos, resumen).then(function (x) {
         if (!vigente(gen)) return;
         enviando(b, false);
-        avisar(r.sin_cambios ? 'Sin cambios: ya coincidía.' : 'Conteo guardado.');
+        if (x.pendiente) avisar('Sin señal: el conteo se guardó en el teléfono y se envía solo al volver la señal.');
+        else { avisar(x.r.sin_cambios ? 'Sin cambios: ya coincidía.' : 'Conteo guardado.'); cargarExistencias(true).catch(function () {}); }
         ['lote', 'caducidad', 'nota'].forEach(function (n) { f.querySelector('[name=' + n + ']').value = ''; });
         limpiarCantidades(f);
         alElegir();
       }).catch(function (e) { enviando(b, false); avisarError(e); });
     };
+  }
+
+  // ---------- entradas (mercancía que llega: factura XML o captura a mano) ----------
+  //
+  // Se lee la factura CFDI (XML) en el teléfono: proveedor, folio, conceptos, cantidades
+  // y, si vienen en la descripción, lote y caducidad. Cada renglón se liga a un producto
+  // del catálogo (o se da de alta ahí mismo). Al guardar, el servidor suma las piezas
+  // al almacén elegido y no deja registrar dos veces la misma factura (por su UUID).
+  // PDF o foto de la factura: todavía no (se captura a mano).
+
+  var MAX_XML = 2 * 1024 * 1024;
+  var entrada = null; // la entrada en captura (se conserva si cambias de pestaña)
+
+  function entradaNueva() {
+    var general = estado.ubicaciones.filter(function (u) { return u.tipo === 'GENERAL' && u.activo === 'SI'; })[0];
+    return { factura: null, ubicacion_id: general ? general.id : '', clase: 'F', nota: '', lineas: [], yaRegistrada: null };
+  }
+
+  var MES_NUM = { ENE: 1, JAN: 1, FEB: 2, MAR: 3, ABR: 4, APR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, AUG: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DIC: 12, DEC: 12 };
+
+  function fechaValida(y, m, d) {
+    y = Number(y); m = Number(m);
+    if (y < 100) y += 2000;
+    if (!(y >= 2000 && y <= 2100 && m >= 1 && m <= 12)) return '';
+    var ultimo = new Date(y, m, 0).getDate();
+    d = d ? Number(d) : ultimo; // solo mes y año: hasta el último día del mes
+    if (!(d >= 1 && d <= ultimo)) return '';
+    return y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
+  }
+
+  /** Lote y caducidad escritos en la descripción del concepto (cuando el proveedor los pone). */
+  function loteYCaducidad(txt) {
+    txt = String(txt || '').toUpperCase();
+    var r = { lote: '', caducidad: '' };
+    var l = /\bLOTE?\s*(?:NO\.?|N°|#)?\s*[:.\-]?\s*([A-Z0-9][A-Z0-9\-\/]{1,39})/.exec(txt);
+    if (l && /\d/.test(l[1])) r.lote = l[1];
+    var et = '(?:CAD(?:UCIDAD)?|F\\.?\\s*CAD|EXP(?:IRA)?|VENCE|VENC|VTO|VIG)\\.?\\s*[:.\\-]?\\s*';
+    var m;
+    if ((m = new RegExp(et + '(\\d{4})[\\/\\-.](\\d{1,2})(?:[\\/\\-.](\\d{1,2}))?').exec(txt))) r.caducidad = fechaValida(m[1], m[2], m[3]);
+    else if ((m = new RegExp(et + '(\\d{1,2})[\\/\\-.](\\d{1,2})[\\/\\-.](\\d{2,4})').exec(txt))) r.caducidad = fechaValida(m[3], m[2], m[1]);
+    else if ((m = new RegExp(et + '(\\d{1,2})[\\/\\-.](\\d{2,4})\\b').exec(txt))) r.caducidad = fechaValida(m[2], m[1]);
+    else if ((m = new RegExp(et + '([A-Z]{3})[A-Z]*[\\/\\-.\\s]*(\\d{2,4})\\b').exec(txt)) && MES_NUM[m[1]]) r.caducidad = fechaValida(m[2], MES_NUM[m[1]]);
+    return r;
+  }
+
+  /** Lee el XML de una factura CFDI (3.3 o 4.0). Lanza un error entendible si no es una. */
+  function leerCfdi(texto) {
+    function error(t) { return Object.assign(new Error(t), { local: true }); }
+    var doc = new DOMParser().parseFromString(texto, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw error('El archivo no es un XML válido.');
+    function uno(tag) { return doc.getElementsByTagNameNS('*', tag)[0] || null; }
+    function at(el, nombre) { return el ? String(el.getAttribute(nombre) || '').trim() : ''; }
+    var comp = uno('Comprobante');
+    if (!comp) throw error('El archivo no es una factura CFDI.');
+    var tipo = at(comp, 'TipoDeComprobante');
+    if (tipo && tipo !== 'I') throw error('Esta factura no es de ingreso (puede ser nota de crédito, pago o traslado). No se usa para entradas.');
+    var em = uno('Emisor'), tfd = uno('TimbreFiscalDigital');
+    var conceptos = Array.prototype.filter.call(doc.getElementsByTagNameNS('*', 'Concepto'), function (c) {
+      return c.parentNode && c.parentNode.localName === 'Conceptos';
+    });
+    if (!conceptos.length) throw error('La factura no trae conceptos.');
+    return {
+      uuid: at(tfd, 'UUID').toUpperCase(),
+      serie_folio: [at(comp, 'Serie'), at(comp, 'Folio')].filter(Boolean).join('-'),
+      fecha: at(comp, 'Fecha').slice(0, 10),
+      total: at(comp, 'Total'),
+      moneda: at(comp, 'Moneda'),
+      emisor_rfc: at(em, 'Rfc').toUpperCase(),
+      emisor_nombre: at(em, 'Nombre'),
+      conceptos: conceptos.map(function (c) {
+        return {
+          noid: at(c, 'NoIdentificacion'), cantidad: Number(at(c, 'Cantidad')) || 0,
+          clave_unidad: at(c, 'ClaveUnidad').toUpperCase(), unidad: at(c, 'Unidad'),
+          descripcion: at(c, 'Descripcion'), valor: Number(at(c, 'ValorUnitario')) || 0
+        };
+      })
+    };
+  }
+
+  /** ¿Qué producto es? Por clave o código exactos; si no, parecidos para elegir con un toque. */
+  function ligarConcepto(c) {
+    var p = c.noid ? productoPorCodigo(c.noid) : null;
+    if (p && p.activo === 'SI') return { producto_id: p.id, sugeridos: [] };
+    var palabras = B.normalizar(c.descripcion).split(' ').filter(function (w) { return w.length > 1 && !/\d/.test(w); });
+    var sug = [];
+    for (var n = Math.min(3, palabras.length); n >= 1 && !sug.length; n--) {
+      sug = buscarProductos(palabras.slice(0, n).join(' ')).filter(function (x) { return x.activo === 'SI'; }).slice(0, 3);
+    }
+    return { producto_id: '', sugeridos: sug.map(function (x) { return x.id; }) };
+  }
+
+  function lineaDeConcepto(c) {
+    var lc = loteYCaducidad(c.descripcion);
+    var lig = ligarConcepto(c);
+    var p = productoPorId(lig.producto_id);
+    var enCaja = /^(XBX|BX|XCT)$/.test(c.clave_unidad) || /\bcaja/i.test(c.unidad);
+    return {
+      producto_id: lig.producto_id, sugeridos: lig.sugeridos, descripcion: c.descripcion.slice(0, 200), noid: c.noid,
+      lote: lc.lote.slice(0, 40), caducidad: lc.caducidad, cantidad: Math.round(c.cantidad), decimal: c.cantidad !== Math.round(c.cantidad),
+      unidad: enCaja ? 'caja' : 'pieza', valor: c.valor, porCaja: enCaja
+    };
+  }
+
+  /** Piezas de un renglón (las cajas se multiplican por las piezas por caja del producto). */
+  function piezasLinea(l) {
+    var p = productoPorId(l.producto_id);
+    var pc = Number(p && p.piezas_caja) || 1;
+    return (Number(l.cantidad) || 0) * (l.unidad === 'caja' && pc > 1 ? pc : 1);
+  }
+
+  /** Costo por pieza (lo que dice la factura entre piezas por caja si vino en caja). */
+  function costoPieza(l) {
+    var p = productoPorId(l.producto_id);
+    var pc = Number(p && p.piezas_caja) || 1;
+    if (!l.valor) return 0;
+    return Math.round((l.porCaja && pc > 1 ? l.valor / pc : l.valor) * 10000) / 10000;
+  }
+
+  function vistaEntradas() {
+    var gen = estado.gen;
+    if (!entrada) entrada = entradaNueva();
+    var verCostos = puedeP('costos', 'VER');
+    var altaProductos = puedeP('productos', 'EDITAR');
+    var clases = [{ valor: 'F', texto: 'Facturado' }, { valor: 'NF', texto: 'No facturado' }];
+    $vista.innerHTML = '<h2>Entradas</h2>' +
+      '<div class="panel"><label for="enXml">Factura XML (CFDI)</label>' +
+      '<input id="enXml" type="file" accept=".xml,text/xml,application/xml">' +
+      '<p class="sub">Elige el archivo .xml que mandó el proveedor. PDF o foto de la factura todavía no; esos se capturan a mano abajo.</p>' +
+      '<div id="enFactura"></div></div>' +
+      '<div class="panel"><div class="fila"><div><label for="enUb">Entra a</label><select id="enUb">' + opcionesUbicaciones(entrada.ubicacion_id) + '</select></div>' +
+      '<div><label for="enClase">Inventario</label><select id="enClase">' + opciones(clases, entrada.clase) + '</select></div></div>' +
+      '<label for="enBus">Agregar producto a mano</label>' + buscador('enBus', 'enEsc', '', 'Buscar o escanear para agregar') +
+      '<ul id="enSug" class="lista sugerencias"></ul></div>' +
+      '<ul id="enLineas" class="lista"></ul>' +
+      '<div class="panel"><label for="enNota">Nota (opcional)</label><input id="enNota" maxlength="200" value="' + esc(entrada.nota) + '">' +
+      '<div id="enTotal" class="sub"></div>' +
+      '<div class="fila botones"><button class="btn sec" type="button" id="enLimpiar">Empezar de nuevo</button><button class="btn" type="button" id="enGuardar">Guardar entrada</button></div>' +
+      '<div id="enRes"></div></div>' +
+      '<h3>Últimas entradas</h3><ul id="enUltimas" class="lista caja-desliza"><li>Cargando…</li></ul>';
+
+    function pintarFactura() {
+      var caja = document.getElementById('enFactura');
+      var fa = entrada.factura;
+      if (!fa) { caja.innerHTML = ''; return; }
+      caja.innerHTML = '<div class="resumen"><strong>' + esc(fa.emisor_nombre || 'Proveedor') + '</strong> <span class="sub">' + esc(fa.emisor_rfc) + '</span>' +
+        '<div class="sub">Factura ' + esc(fa.serie_folio || 's/folio') + ' · ' + esc(fechaHora(fa.fecha)) + ' · ' + fa.conceptos.length + (fa.conceptos.length === 1 ? ' concepto' : ' conceptos') +
+        (verCostos && fa.total ? ' · Total ' + esc(dinero(fa.total)) + (fa.moneda && fa.moneda !== 'MXN' ? ' ' + esc(fa.moneda) : '') : '') + '</div></div>' +
+        (entrada.yaRegistrada ? '<div class="conflicto" role="alert"><strong>Esta factura ya se registró' + (entrada.yaRegistrada.fecha ? ' el ' + esc(fechaHora(entrada.yaRegistrada.fecha)) : '') +
+          (entrada.yaRegistrada.folio ? ' (folio ' + esc(entrada.yaRegistrada.folio) + ')' : '') + '.</strong> No se puede sumar dos veces.</div>' : '');
+    }
+
+    function pintarLineas() {
+      if (!vigente(gen)) return;
+      var ul = document.getElementById('enLineas');
+      if (!entrada.lineas.length) { ul.innerHTML = '<li class="sub">Sin productos todavía. Carga una factura o agrega productos a mano.</li>'; pintarTotal(); return; }
+      ul.innerHTML = entrada.lineas.map(function (l, i) {
+        var p = productoPorId(l.producto_id);
+        var pc = Number(p && p.piezas_caja) || 1;
+        var uni = pc > 1 ? '<select data-i="' + i + '" data-campo="unidad" aria-label="Unidad del renglón ' + (i + 1) + '">' +
+          opciones([{ valor: 'caja', texto: 'cajas de ' + pc }, { valor: 'pieza', texto: 'piezas' }], l.unidad) + '</select>' : '<span class="sub">piezas</span>';
+        var sug = !p && l.sugeridos && l.sugeridos.length ? '<div class="sub">¿Es alguno de estos? ' + l.sugeridos.map(function (id) {
+          var s = productoPorId(id);
+          return s ? '<button type="button" class="enlace" data-i="' + i + '" data-usar="' + esc(id) + '">' + esc(s.nombre) + '</button>' : '';
+        }).join(' · ') + '</div>' : '';
+        return '<li class="renglon' + (p ? '' : ' falta') + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong>' +
+          '<button type="button" class="enlace" data-i="' + i + '" data-quitar="1" aria-label="Quitar renglón ' + (i + 1) + '">Quitar</button></div>' +
+          (l.descripcion ? '<div class="sub">Factura: ' + esc(l.descripcion) + (l.noid ? ' (' + esc(l.noid) + ')' : '') + '</div>' : '') +
+          '<div class="producto-elegido">' + (p ? '<strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' : '<b class="error-txt">Falta elegir el producto</b>') +
+          ' <button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">' + (p ? 'Cambiar' : 'Elegir producto') + '</button></div>' + sug +
+          '<div class="fila"><div><label>Lote</label><input data-i="' + i + '" data-campo="lote" maxlength="40" value="' + esc(l.lote) + '"' + (p && p.requiere_lote === 'NO' ? ' placeholder="No lleva"' : '') + '></div>' +
+          '<div><label>Caducidad</label><input data-i="' + i + '" data-campo="caducidad" type="date" value="' + esc(l.caducidad) + '"></div></div>' +
+          '<div class="fila"><div><label>Cantidad</label><input data-i="' + i + '" data-campo="cantidad" type="number" min="0" step="1" inputmode="numeric" value="' + esc(l.cantidad || '') + '"></div>' +
+          '<div><label>&nbsp;</label>' + uni + '</div></div>' +
+          '<div class="sub" id="enPz' + i + '">' + (pc > 1 && l.unidad === 'caja' ? '= ' + piezasLinea(l) + ' piezas' : '') + '</div>' +
+          (l.decimal ? '<div class="sub error-txt">La factura trae una cantidad con decimales; revisa la cantidad.</div>' : '') +
+          (verCostos && l.valor ? '<div class="sub">Costo en factura: ' + esc(dinero(costoPieza(l))) + ' por pieza</div>' : '') + '</li>';
+      }).join('');
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-campo]'), function (el) {
+        el.oninput = el.onchange = function () {
+          var l = entrada.lineas[Number(el.dataset.i)];
+          l[el.dataset.campo] = el.dataset.campo === 'cantidad' ? Math.max(0, Math.floor(Number(el.value) || 0)) : el.value;
+          if (el.dataset.campo === 'cantidad') l.decimal = false;
+          if (el.dataset.campo === 'unidad') { l.porCaja = l.unidad === 'caja'; }
+          var pz = document.getElementById('enPz' + el.dataset.i);
+          var p = productoPorId(l.producto_id);
+          if (pz) pz.textContent = p && Number(p.piezas_caja) > 1 && l.unidad === 'caja' ? '= ' + piezasLinea(l) + ' piezas' : '';
+          pintarTotal();
+        };
+      });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-quitar]'), function (b) {
+        b.onclick = function () { entrada.lineas.splice(Number(b.dataset.i), 1); pintarLineas(); };
+      });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-usar]'), function (b) {
+        b.onclick = function () { usarProducto(Number(b.dataset.i), b.dataset.usar); };
+      });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-elegir]'), function (b) {
+        b.onclick = function () { elegirProducto(Number(b.dataset.i)); };
+      });
+      pintarTotal();
+    }
+
+    function pintarTotal() {
+      var el = document.getElementById('enTotal');
+      if (!el) return;
+      var pz = 0, faltan = 0;
+      entrada.lineas.forEach(function (l) { pz += piezasLinea(l); if (!l.producto_id) faltan++; });
+      el.textContent = entrada.lineas.length ? entrada.lineas.length + (entrada.lineas.length === 1 ? ' renglón, ' : ' renglones, ') + pz + ' piezas' +
+        (faltan ? '. Falta elegir producto en ' + faltan + '.' : '.') : '';
+    }
+
+    function usarProducto(i, id) {
+      var l = entrada.lineas[i];
+      var p = productoPorId(id);
+      if (!l || !p) return;
+      l.producto_id = p.id;
+      l.sugeridos = [];
+      if (Number(p.piezas_caja) <= 1) l.unidad = 'pieza';
+      pintarLineas();
+    }
+
+    /** Ventana para elegir el producto de un renglón: buscar, escanear o dar de alta. */
+    function elegirProducto(i) {
+      var l = entrada.lineas[i];
+      var cuerpo = ventana({
+        titulo: 'Elegir producto',
+        html: (l.descripcion ? '<p class="sub">Factura: ' + esc(l.descripcion) + '</p>' : '') +
+          buscador('epBus', 'epEsc', '') + '<ul id="epLista" class="lista lista-elegir"></ul>' +
+          (altaProductos ? '<button type="button" class="btn sec" id="epAlta">Dar de alta un producto nuevo</button>' : '') +
+          '<button type="button" class="btn sec" id="epCancelar">Cancelar</button>'
+      });
+      function pintar() {
+        var q = document.getElementById('epBus').value;
+        var lista = (q.trim() ? buscarProductos(q) : (l.sugeridos || []).map(productoPorId).filter(Boolean)).filter(function (p) { return p.activo === 'SI'; }).slice(0, 30);
+        document.getElementById('epLista').innerHTML = lista.length ? lista.map(function (p) {
+          return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + (p.presentacion ? ' · ' + esc(p.presentacion) : '') + '</span></li>';
+        }).join('') : '<li class="sub">' + (q.trim() ? 'Nada parecido en el catálogo.' : 'Escribe para buscar en el catálogo.') + '</li>';
+        Array.prototype.forEach.call(cuerpo.querySelectorAll('#epLista li[data-id]'), function (li) {
+          li.onclick = function () { cerrarVentana(false, function () { usarProducto(i, li.dataset.id); }); };
+        });
+      }
+      document.getElementById('epBus').oninput = pintar;
+      document.getElementById('epCancelar').onclick = function () { cerrarVentana(false); };
+      conEscaner('epEsc', function (codigo) {
+        var p = productoPorCodigo(codigo);
+        if (p && p.activo === 'SI') return cerrarVentana(false, function () { usarProducto(i, p.id); });
+        avisar('Ningún producto activo tiene el código ' + codigo + '.', true);
+        document.getElementById('epBus').value = codigo;
+        pintar();
+      });
+      if (altaProductos) document.getElementById('epAlta').onclick = function () {
+        var cod = document.getElementById('epBus').value.trim();
+        cerrarVentana(false, function () { altaDesdeLinea(i, B.esCodigo(cod) ? cod : ''); });
+      };
+      pintar();
+      document.getElementById('epBus').focus();
+    }
+
+    /** Alta de producto con lo que trae la factura; al guardar queda elegido en el renglón. */
+    function altaDesdeLinea(i, codigo) {
+      var l = entrada.lineas[i];
+      if (!l) return;
+      formProducto('', {
+        inicial: { nombre: l.descripcion ? l.descripcion.replace(/\bLOTE?\b.*$/i, '').trim().slice(0, 120) : '', sku: (l.noid || '').slice(0, 40), codigo_barras: codigo || (B.esCodigo(l.noid) ? l.noid : '') },
+        alGuardar: function (p) { if (p && p.id && entrada.lineas[i]) usarProducto(i, p.id); }
+      });
+    }
+
+    /** Agregar a mano: con buscar o escanear. */
+    function agregar(p) {
+      if (!p) return;
+      if (p.activo !== 'SI') return avisar(p.nombre + ' está inactivo en el catálogo.', true);
+      entrada.lineas.push({ producto_id: p.id, sugeridos: [], descripcion: '', noid: '', lote: '', caducidad: '', cantidad: 0, unidad: Number(p.piezas_caja) > 1 ? 'caja' : 'pieza', valor: 0, porCaja: false });
+      document.getElementById('enBus').value = '';
+      document.getElementById('enSug').innerHTML = '';
+      pintarLineas();
+      var ultimo = document.querySelector('#enLineas li:last-child [data-campo=lote]');
+      if (ultimo) ultimo.focus();
+    }
+    document.getElementById('enBus').oninput = function () {
+      var q = this.value;
+      var lista = q.trim() ? buscarProductos(q).filter(function (p) { return p.activo === 'SI'; }).slice(0, 8) : [];
+      document.getElementById('enSug').innerHTML = lista.map(function (p) {
+        return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span></li>';
+      }).join('') + (q.trim() && !lista.length ? '<li class="sub">Nada parecido en el catálogo.</li>' : '');
+      Array.prototype.forEach.call(document.querySelectorAll('#enSug li[data-id]'), function (li) {
+        li.onclick = function () { agregar(productoPorId(li.dataset.id)); };
+      });
+    };
+    conEscaner('enEsc', function (codigo) {
+      if (!vigente(gen)) return;
+      var p = productoPorCodigo(codigo);
+      if (p) return agregar(p);
+      avisar('Ningún producto tiene el código ' + codigo + '.', true);
+      if (altaProductos) {
+        document.getElementById('enSug').innerHTML = '<li><button type="button" class="btn sec" id="enAltaCod">Dar de alta el código ' + esc(codigo) + '</button></li>';
+        document.getElementById('enAltaCod').onclick = function () {
+          formProducto('', { inicial: { codigo_barras: codigo }, alGuardar: function (np) { if (vigente(gen) && np) agregar(productoPorId(np.id) || np); } });
+        };
+      }
+    });
+
+    document.getElementById('enUb').onchange = function () { entrada.ubicacion_id = this.value; };
+    document.getElementById('enClase').onchange = function () { entrada.clase = this.value; };
+    document.getElementById('enNota').oninput = function () { entrada.nota = this.value; };
+    document.getElementById('enLimpiar').onclick = function () {
+      entrada = entradaNueva();
+      mostrar(history.state);
+    };
+
+    document.getElementById('enXml').onchange = function () {
+      var archivo = this.files && this.files[0];
+      this.value = '';
+      if (!archivo) return;
+      if (archivo.size > MAX_XML) return avisar('El archivo es muy grande para ser una factura XML.', true);
+      var lector = new FileReader();
+      lector.onload = function () {
+        if (!vigente(gen)) return;
+        var fa;
+        try { fa = leerCfdi(String(lector.result || '')); } catch (e) { return avisarError(e); }
+        entrada.factura = fa;
+        entrada.yaRegistrada = null;
+        entrada.clase = 'F';
+        document.getElementById('enClase').value = 'F';
+        entrada.lineas = fa.conceptos.map(lineaDeConcepto);
+        pintarFactura();
+        pintarLineas();
+        var ligados = entrada.lineas.filter(function (l) { return l.producto_id; }).length;
+        avisar('Factura leída: ' + ligados + ' de ' + entrada.lineas.length + ' renglones ya tienen producto.');
+        if (fa.uuid) llamar('revisarFactura', { uuid: fa.uuid }).then(function (r) {
+          if (!vigente(gen) || entrada.factura !== fa) return;
+          entrada.yaRegistrada = r && r.registrada ? r : null;
+          pintarFactura();
+        }).catch(function () {});
+      };
+      lector.onerror = function () { avisar('No se pudo leer el archivo.', true); };
+      lector.readAsText(archivo);
+    };
+
+    document.getElementById('enGuardar').onclick = function () {
+      var b = this;
+      if (!entrada.lineas.length) return avisar('Agrega al menos un producto.', true);
+      if (entrada.yaRegistrada) return avisar('Esa factura ya se registró. No se puede sumar dos veces.', true);
+      if (!entrada.ubicacion_id) return avisar('Elige a qué almacén entra.', true);
+      for (var i = 0; i < entrada.lineas.length; i++) {
+        var l = entrada.lineas[i], p = productoPorId(l.producto_id);
+        if (!p) return avisar('Renglón ' + (i + 1) + ': falta elegir el producto.', true);
+        if (p.requiere_lote === 'SI' && (!String(l.lote).trim() || !l.caducidad)) return avisar('Renglón ' + (i + 1) + ': ' + p.nombre + ' lleva lote y caducidad.', true);
+        if (!piezasLinea(l)) return avisar('Renglón ' + (i + 1) + ': falta la cantidad.', true);
+      }
+      var fa = entrada.factura || {};
+      var lineas = entrada.lineas.map(function (l) {
+        var p = productoPorId(l.producto_id);
+        var pc = Number(p.piezas_caja) || 1;
+        var cajas = l.unidad === 'caja' && pc > 1;
+        return { producto_id: l.producto_id, lote: String(l.lote || '').trim(), caducidad: l.caducidad || '', cajas: cajas ? l.cantidad : 0, piezas: cajas ? 0 : l.cantidad,
+          costo_unit: costoPieza(l), descripcion: l.descripcion || '' };
+      });
+      var datos = { ubicacion_id: entrada.ubicacion_id, clase: entrada.clase, nota: entrada.nota, lineas: JSON.stringify(lineas) };
+      if (entrada.factura) {
+        datos.uuid = fa.uuid; datos.serie_folio = fa.serie_folio; datos.fecha_factura = fa.fecha;
+        datos.emisor_rfc = fa.emisor_rfc; datos.emisor_nombre = fa.emisor_nombre; datos.total = fa.total;
+      }
+      enviando(b, true);
+      llamar('registrarEntrada', datos).then(function (r) {
+        entrada = entradaNueva();
+        cargarExistencias(true).catch(function () {});
+        if (!vigente(gen)) { avisar('Entrada guardada. Folio ' + r.folio + '.'); return; }
+        vistaEntradas();
+        document.getElementById('enRes').innerHTML = '<div class="resumen">Entrada guardada. Folio ' + esc(r.folio) + ': ' + esc(r.renglones) + (r.renglones === 1 ? ' renglón, ' : ' renglones, ') +
+          esc(r.piezas) + ' piezas' + (r.lotes_nuevos ? ', ' + esc(r.lotes_nuevos) + (r.lotes_nuevos === 1 ? ' lote nuevo' : ' lotes nuevos') : '') + '.</div>';
+        avisar('Entrada guardada.');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+
+    pintarFactura();
+    pintarLineas();
+    estado.repintar = pintarLineas;
+    llamar('listarEntradas').then(function (r) {
+      if (!vigente(gen)) return;
+      document.getElementById('enUltimas').innerHTML = r.length ? r.map(function (x) {
+        return '<li><strong>Folio ' + esc(x.folio) + '</strong> <span class="sub">' + esc(fechaHora(x.fecha)) + '</span>' +
+          '<div class="sub">' + esc(x.almacen) + ' · ' + (x.clase === 'NF' ? 'No facturado' : 'Facturado') + ' · ' + esc(x.renglones) + (Number(x.renglones) === 1 ? ' renglón' : ' renglones') +
+          (x.serie_folio ? ' · Factura ' + esc(x.serie_folio) : (x.con_factura ? ' · Con factura' : ' · A mano')) + ' · ' + esc(x.usuario) + '</div></li>';
+      }).join('') : '<li>Sin entradas todavía.</li>';
+    }).catch(function (e) { if (vigente(gen)) document.getElementById('enUltimas').innerHTML = '<li>' + esc(errorTexto(e)) + '</li>'; });
   }
 
   // ---------- ajustes ----------
@@ -1010,9 +2023,9 @@
     $vista.innerHTML = '<h2>Ajustes</h2>' +
       '<div class="panel"><h3>Versión</h3><p id="ajVersion">App: versión ' + esc(VERSION_APP) + (estado.versionServidor ? ' · Servidor: versión ' + esc(estado.versionServidor) : '') + '</p></div>' +
       (verUb ? '<div class="panel"><h3>Almacenes</h3>' + (editarUb ? '<p class="sub">Toca uno para cambiarlo.</p>' : '') + '<ul class="lista" id="ubLista"></ul>' +
-        (editarUb ? '<button class="btn sec" type="button" id="ubNuevo">Agregar almacén o camioneta</button>' : '') + '<div id="ubForm"></div></div>' : '') +
-      (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona.</p>' +
-        '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista" id="permCambios"></ul></div>' : '') +
+        (editarUb ? '<button class="btn sec" type="button" id="ubNuevo">Agregar almacén o camioneta</button>' : '') + '</div>' : '') +
+      (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona. Toca una acción para cambiarla.</p>' +
+        '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista caja-desliza" id="permCambios"></ul></div>' : '') +
       (verUs ? '<div class="panel"><h3>Usuarios</h3><ul class="lista" id="usLista"><li>Cargando…</li></ul>' +
         (editarUs ? '<form id="fUs">' +
           '<div class="fila"><div><label>Usuario</label><input name="usuario" required autocapitalize="none"></div><div><label>Nombre</label><input name="nombre" required></div></div>' +
@@ -1021,7 +2034,7 @@
           '<button class="btn" type="submit">Agregar usuario</button></form>' : '') + '</div>' : '') +
       (admin ? '<div class="panel"><h3>Conectar otro teléfono</h3><p class="sub">Manda este enlace solo a tu equipo, por mensaje directo. Al abrirlo, el teléfono queda conectado al servidor.</p>' +
         '<button class="btn sec" type="button" id="copiarEnlace">Copiar enlace</button><input id="enlaceTel" class="oculto" readonly></div>' +
-        '<div class="panel"><h3>Accesos recientes</h3><ul class="lista" id="acLista"><li>Cargando…</li></ul></div>' : '') +
+        '<div class="panel"><h3>Accesos recientes</h3><ul class="lista caja-desliza" id="acLista"><li>Cargando…</li></ul></div>' : '') +
       '<div class="panel"><h3>Cambiar mi PIN</h3><form id="fPin">' +
       '<label>PIN actual</label><input name="pin_actual" type="password" inputmode="numeric" required>' +
       '<label>PIN nuevo (6 a 8 dígitos)</label><input name="pin_nuevo" type="password" inputmode="numeric" required>' +
@@ -1044,73 +2057,165 @@
       if (vendedores) return listo();
       llamar('vendedores').then(function (r) { vendedores = r; if (vigente(gen)) listo(); }, function () { vendedores = []; if (vigente(gen)) listo(); });
     }
-    /** Alta o edición de un almacén: nombre, vendedor responsable (camionetas) y activo. */
+    var CAMPOS_UB = [
+      { k: 'nombre', texto: 'Nombre' },
+      { k: 'responsable_id', texto: 'Responsable', ver: function (v) { var x = (vendedores || []).filter(function (y) { return y.id === v; })[0]; return x ? x.nombre : (v ? 'Otro' : 'Sin asignar'); } },
+      { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
+    ];
+    /** Alta o edición de un almacén en una ventana: nombre, vendedor responsable (camionetas) y activo. */
     function formUbicacion(id) {
       var u = estado.ubicaciones.filter(function (x) { return x.id === id; })[0] || { tipo: 'CAMIONETA', nombre: '', responsable_id: '', activo: 'SI' };
       conVendedores(function () {
         var tipos = [{ valor: 'CAMIONETA', texto: 'Camioneta' }, { valor: 'FIJO', texto: 'Almacén fijo' }];
         var puedeDesactivar = puedeP('borrar', 'EDITAR') && u.tipo !== 'GENERAL';
-        document.getElementById('ubForm').innerHTML = '<form id="fUb" class="sub-panel"><h3>' + (id ? 'Editar ' + esc(u.nombre) : 'Nuevo almacén') + '</h3>' +
-          '<input type="hidden" name="id" value="' + esc(u.id || '') + '">' +
-          (id ? '<input type="hidden" name="tipo" value="' + esc(u.tipo) + '"><p class="sub">Tipo: ' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</p>'
-            : '<label for="ubTipo">Tipo</label><select id="ubTipo" name="tipo">' + opciones(tipos, 'CAMIONETA') + '</select>') +
-          '<label for="ubNombre">Nombre</label><input id="ubNombre" name="nombre" required maxlength="60" value="' + esc(u.nombre) + '" placeholder="Ej. Camioneta 3 o Bodega norte">' +
-          '<div id="ubRespCaja"><label for="ubResp">Vendedor responsable</label><select id="ubResp" name="responsable_id"><option value="">Sin asignar</option>' +
-          opciones(vendedores.map(function (v) { return { valor: v.id, texto: v.nombre }; }), u.responsable_id) + '</select></div>' +
-          (id && (puedeDesactivar || u.activo !== 'SI') ? '<label for="ubActivo">Activo</label><select id="ubActivo" name="activo"' + (puedeDesactivar ? '' : ' disabled') + '>' +
-            opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No (desactivar)' }], u.activo) + '</select><p class="sub">Solo se desactiva si ya no tiene existencias.</p>' : '') +
-          '<button class="btn" type="submit">Guardar</button><button class="btn sec" type="button" id="ubCancelar">Cancelar</button></form>';
-        var f = document.getElementById('fUb');
+        var br;
+        var cuerpo = ventana({
+          titulo: id ? 'Editar ' + u.nombre : 'Nuevo almacén',
+          html: '<form id="fUb"><div class="borrador-aviso"></div><div id="ubConflicto"></div>' +
+            '<input type="hidden" name="id" value="' + esc(u.id || '') + '">' +
+            (id ? '<input type="hidden" name="tipo" value="' + esc(u.tipo) + '"><p class="sub">Tipo: ' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</p>'
+              : '<label for="ubTipo">Tipo</label><select id="ubTipo" name="tipo">' + opciones(tipos, 'CAMIONETA') + '</select>') +
+            '<label for="ubNombre">Nombre</label><input id="ubNombre" name="nombre" required maxlength="60" value="' + esc(u.nombre) + '" placeholder="Ej. Camioneta 3 o Bodega norte">' +
+            '<div id="ubRespCaja"><label for="ubResp">Vendedor responsable</label><select id="ubResp" name="responsable_id"><option value="">Sin asignar</option>' +
+            opciones(vendedores.map(function (v) { return { valor: v.id, texto: v.nombre }; }), u.responsable_id) + '</select></div>' +
+            (id && (puedeDesactivar || u.activo !== 'SI') ? '<label for="ubActivo">Activo</label><select id="ubActivo" name="activo"' + (puedeDesactivar ? '' : ' disabled') + '>' +
+              opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No (desactivar)' }], u.activo) + '</select><p class="sub">Solo se desactiva si ya no tiene existencias.</p>' : '') +
+            '<div class="fila botones"><button class="btn sec" type="button" id="ubCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
+          hayCambios: function () { return br.hayCambios(); },
+          alDescartar: function () { br.borrar(); }
+        });
+        var f = cuerpo.querySelector('#fUb');
+        br = conBorrador(f, 'ubicacion', id, id ? u : null, CAMPOS_UB, ['id', 'tipo'],
+          function () { return cargarBase().then(function () { return estado.ubicaciones.filter(function (x) { return x.id === id; })[0]; }); });
         function tipoActual() { return id ? u.tipo : document.getElementById('ubTipo').value; }
         function mostrarResp() { document.getElementById('ubRespCaja').classList.toggle('oculto', tipoActual() !== 'CAMIONETA'); }
         if (!id) document.getElementById('ubTipo').onchange = mostrarResp;
         mostrarResp();
-        document.getElementById('ubCancelar').onclick = function () { document.getElementById('ubForm').innerHTML = ''; };
-        f.onsubmit = function (ev) {
-          ev.preventDefault();
+        document.getElementById('ubCancelar').onclick = function () { pedirCerrar(false); };
+        function enviar(forzar) {
           var d = formulario('fUb');
           if (d.tipo !== 'CAMIONETA') d.responsable_id = '';
           if (!d.id) delete d.id;
+          else d.base_actualizado = br.base;
+          if (forzar) d.forzar = true;
           var b = f.querySelector('button[type=submit]'); enviando(b, true);
-          llamar('guardarUbicacion', d).then(function () { avisar(id ? 'Almacén guardado.' : 'Almacén agregado.'); return cargarBase(); })
-            .then(function () { if (vigente(gen)) ir('ajustes'); }).catch(function (e) { enviando(b, false); avisarError(e); });
-        };
-        f.scrollIntoView && f.scrollIntoView({ block: 'nearest' });
+          llamar('guardarUbicacion', d).then(function () { br.borrar(); avisar(id ? 'Almacén guardado.' : 'Almacén agregado.'); return cargarBase(); })
+            .then(function () { cerrarVentana(false, function () { if (vigente(gen)) pintarUbicaciones(); }); })
+            .catch(function (e) {
+              enviando(b, false);
+              if (e && e.codigo === 'CONFLICTO' && f.isConnected) {
+                mostrarConflicto(document.getElementById('ubConflicto'), errorTexto(e), valoresForm(f), e.actual || {}, CAMPOS_UB, function (opcion) {
+                  if (opcion === 'mio') return enviar(true);
+                  ponerValores(f, aValoresForm(e.actual || {}, CAMPOS_UB));
+                  br.base = (e.actual && e.actual.actualizado) || br.base;
+                  br.borrar();
+                });
+                return;
+              }
+              avisarError(e);
+            });
+        }
+        f.onsubmit = function (ev) { ev.preventDefault(); enviar(false); };
       });
     }
     pintarUbicaciones();
     if (editarUb) document.getElementById('ubNuevo').onclick = function () { formUbicacion(''); };
 
-    // ----- permisos (solo admin) -----
+    // ----- permisos (solo admin): la tabla se ve; tocar una acción abre la ventana para cambiarla -----
+    var NIVELES = { NADA: 'Nada', VER: 'Ver', EDITAR: 'Editar' };
+    var permisos = null;
     function pintarPermisos(d) {
       if (!vigente(gen)) return;
-      var html = '<div class="tabla-scroll"><table class="permisos"><tr><th>Acción</th>' + d.roles.map(function (r) { return '<th>' + esc(r.texto) + '</th>'; }).join('') + '</tr>' +
+      permisos = d;
+      document.getElementById('permTabla').innerHTML = '<div class="tabla-scroll"><table class="permisos"><tr><th>Acción</th>' + d.roles.map(function (r) { return '<th>' + esc(r.texto) + '</th>'; }).join('') + '</tr>' +
         d.acciones.map(function (a) {
-          return '<tr><td>' + esc(a.texto) + '</td>' + d.roles.map(function (r) {
+          return '<tr class="clic" data-accion="' + esc(a.clave) + '"><td>' + esc(a.texto) + '</td>' + d.roles.map(function (r) {
             var actual = d.matriz[r.rol][a.clave];
-            return '<td><select class="perm-sel nivel-' + esc(actual) + '" data-rol="' + esc(r.rol) + '" data-accion="' + esc(a.clave) + '" aria-label="' + esc(r.texto + ': ' + a.texto) + '">' +
-              opciones(a.niveles.map(function (n) { return { valor: n.nivel, texto: n.texto }; }), actual) + '</select></td>';
+            return '<td class="nivel-' + esc(actual) + '" data-rol="' + esc(r.rol) + '">' + esc(NIVELES[actual] || actual) + '</td>';
           }).join('') + '</tr>';
         }).join('') + '</table></div>';
-      document.getElementById('permTabla').innerHTML = html;
       var nombres = {};
       d.roles.forEach(function (r) { nombres[r.rol] = r.texto; });
       var acciones = {};
       d.acciones.forEach(function (a) { acciones[a.clave] = a.texto; });
-      var niveles = { NADA: 'Nada', VER: 'Ver', EDITAR: 'Editar' };
       document.getElementById('permCambios').innerHTML = d.cambios.length ? d.cambios.map(function (c) {
-        return '<li><strong>' + esc(nombres[c.rol] || c.rol) + '</strong>: ' + esc(acciones[c.accion] || c.accion) + '<div class="sub">' + esc(niveles[c.antes] || c.antes) + ' → ' + esc(niveles[c.despues] || c.despues) +
+        return '<li><strong>' + esc(nombres[c.rol] || c.rol) + '</strong>: ' + esc(acciones[c.accion] || c.accion) + '<div class="sub">' + esc(NIVELES[c.antes] || c.antes) + ' → ' + esc(NIVELES[c.despues] || c.despues) +
           ' · ' + esc(c.quien) + ' · ' + esc(fechaHora(c.fecha)) + '</div></li>';
       }).join('') : '<li>Sin cambios todavía.</li>';
-      Array.prototype.forEach.call(document.querySelectorAll('#permTabla select'), function (sel) {
-        sel.onchange = function () {
-          sel.disabled = true;
-          llamar('guardarPermiso', { rol: sel.dataset.rol, accion: sel.dataset.accion, nivel: sel.value }).then(function () {
-            avisar('Permiso guardado.');
-            return llamar('listarPermisos');
-          }).then(pintarPermisos).catch(function (e) { avisarError(e); if (vigente(gen)) llamar('listarPermisos').then(pintarPermisos).catch(function () {}); });
-        };
+      Array.prototype.forEach.call(document.querySelectorAll('#permTabla tr[data-accion]'), function (tr) {
+        tr.onclick = function () { formPermiso(tr.dataset.accion); };
       });
+    }
+    function formPermiso(clave) {
+      var d = permisos;
+      var a = d.acciones.filter(function (x) { return x.clave === clave; })[0];
+      if (!a) return;
+      // "actual" junta los niveles de la acción; si cambian mientras esperaba el borrador, se avisa.
+      var actual = { actualizado: d.roles.map(function (r) { return d.matriz[r.rol][clave]; }).join('|') };
+      d.roles.forEach(function (r) { actual[r.rol] = d.matriz[r.rol][clave]; });
+      var campos = d.roles.map(function (r) { return { k: r.rol, texto: r.texto, ver: function (v) { return NIVELES[v] || v; } }; });
+      var br;
+      var cuerpo = ventana({
+        titulo: a.texto,
+        html: '<form id="fPerm"><div class="borrador-aviso"></div><div id="permConflicto"></div><p class="sub">Qué puede hacer cada perfil en esta acción. El administrador siempre puede todo.</p>' +
+          d.roles.map(function (r) {
+            return '<label for="perm_' + esc(r.rol) + '">' + esc(r.texto) + '</label><select id="perm_' + esc(r.rol) + '" name="' + esc(r.rol) + '" data-rol="' + esc(r.rol) + '">' +
+              opciones(a.niveles.map(function (n) { return { valor: n.nivel, texto: n.texto }; }), d.matriz[r.rol][clave]) + '</select>';
+          }).join('') +
+          '<div class="fila botones"><button class="btn sec" type="button" id="permCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
+        hayCambios: function () { return br.hayCambios(); },
+        alDescartar: function () { br.borrar(); }
+      });
+      var f = cuerpo.querySelector('#fPerm');
+      br = conBorrador(f, 'permiso', clave, actual, campos, null, function () {
+        return llamar('listarPermisos').then(function (nuevo) {
+          var a2 = { actualizado: nuevo.roles.map(function (r) { return nuevo.matriz[r.rol][clave]; }).join('|') };
+          nuevo.roles.forEach(function (r) { a2[r.rol] = nuevo.matriz[r.rol][clave]; });
+          return a2;
+        });
+      });
+      document.getElementById('permCancelar').onclick = function () { pedirCerrar(false); };
+      function enviar(forzar) {
+        var base = String(br.base || actual.actualizado).split('|');
+        var cambios = d.roles.map(function (r, i) { return { rol: r.rol, nivel: f.elements[r.rol].value, base: base[i] }; })
+          .filter(function (c) { return c.nivel !== actual[c.rol]; });
+        if (!cambios.length) { br.borrar(); return cerrarVentana(false); }
+        var b = f.querySelector('button[type=submit]'); enviando(b, true);
+        // Uno por perfil, en orden.
+        cambios.reduce(function (pr, c) {
+          return pr.then(function () { return llamar('guardarPermiso', { rol: c.rol, accion: clave, nivel: c.nivel, nivel_base: c.base, forzar: forzar === true }); });
+        }, Promise.resolve()).then(function () {
+          br.borrar();
+          avisar('Permiso guardado.');
+          return llamar('listarPermisos');
+        }).then(function (nuevo) {
+          cerrarVentana(false, function () { pintarPermisos(nuevo); });
+        }).catch(function (e) {
+          enviando(b, false);
+          if (e && e.codigo === 'CONFLICTO' && f.isConnected) {
+            llamar('listarPermisos').then(function (nuevo) {
+              permisos = nuevo;
+              pintarPermisos(nuevo);
+              var guardado = {};
+              d.roles.forEach(function (r) { guardado[r.rol] = nuevo.matriz[r.rol][clave]; });
+              // Lo guardado ahora pasa a ser la base: "Guardar lo mío" ya lo vio.
+              d = nuevo;
+              Object.assign(actual, guardado);
+              actual.actualizado = d.roles.map(function (r) { return guardado[r.rol]; }).join('|');
+              br.base = actual.actualizado;
+              mostrarConflicto(document.getElementById('permConflicto'), errorTexto(e), valoresForm(f), guardado, campos, function (opcion) {
+                if (opcion === 'mio') return enviar(true);
+                ponerValores(f, guardado);
+                br.borrar();
+              });
+            }).catch(avisarError);
+            return;
+          }
+          avisarError(e);
+          llamar('listarPermisos').then(pintarPermisos).catch(function () {});
+        });
+      }
+      f.onsubmit = function (ev) { ev.preventDefault(); enviar(false); };
     }
 
     if (admin) {
@@ -1119,7 +2224,7 @@
       llamar('listarAccesos').then(function (r) {
         if (!vigente(gen)) return;
         var nombres = { entrada: 'Entró', fallo: 'PIN incorrecto', permiso_negado: 'Sin permiso', pausa_global: 'Entrada en pausa' };
-        document.getElementById('acLista').innerHTML = r.length ? r.slice(0, 30).map(function (x) {
+        document.getElementById('acLista').innerHTML = r.length ? r.slice(0, 100).map(function (x) {
           return '<li><strong>' + esc(nombres[x.resultado] || x.resultado) + '</strong> <span class="sub">' + esc(x.usuario) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
             (x.detalle ? '<div class="sub">' + esc(x.detalle) + '</div>' : '') + '</li>';
         }).join('') : '<li>Sin accesos todavía.</li>';
@@ -1164,9 +2269,8 @@
     var s = leer('jea_sesion');
     if (s && s.token && s.caduca > Date.now() && s.usuario) {
       estado.token = s.token; estado.caduca = s.caduca; estado.usuario = s.usuario;
-      // Con señal se confirma la sesión; sin señal se entra con los últimos datos guardados.
-      llamar('sesion').then(function (u) { estado.usuario = u; guardarSesion(); iniciar(); })
-        .catch(function (e) { if (estado.sinSenal && estado.token) iniciar(); else if (!estado.token) avisarError(e); else salir(true); });
+      // Se entra de inmediato; datosBase confirma la sesión (si ya no sirve, regresa a Entrar).
+      iniciar();
     } else {
       if (s) borrarDatosLocales();
       pantallaLogin();
@@ -1192,7 +2296,12 @@
   }).catch(function () { pantallaSinServidor(); });
 
   prepararEscaner();
-  window.addEventListener('online', function () { marcarSenal(false); });
+  window.addEventListener('online', function () {
+    marcarSenal(false);
+    if (!estado.listo) return;
+    // Volvió la señal: se envía lo pendiente y se actualizan las existencias.
+    enviarPendientes().then(function () { return cargarExistencias(true); }).then(function () { if (estado.repintar) estado.repintar(); }).catch(function () {});
+  });
   window.addEventListener('offline', function () { marcarSenal(true); });
 
   // ---------- versión nueva ----------
