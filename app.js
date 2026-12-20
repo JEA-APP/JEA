@@ -27,7 +27,7 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '5';
+  var VERSION_APP = '6';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -310,11 +310,13 @@
   function usarBase(r) {
     estado.permisos = r.permisos || null;
     estado.versionServidor = r.version || '';
+    if (r.aviso_privacidad && typeof r.aviso_privacidad === 'object') estado.avisoPriv = r.aviso_privacidad;
     // El servidor confirma quién eres (si cambió tu perfil o tu nombre, se actualiza aquí).
     if (r.usuario && estado.usuario && r.usuario.id === estado.usuario.id) { estado.usuario = r.usuario; guardarSesion(); }
     if (Array.isArray(r.categorias)) estado.categorias = r.categorias;
     // El servidor no reconoce "Ver como" (servidor anterior o ya no eres administrador): se quita.
     if (estado.verComo && (!esAdminReal() || ('ver_como' in r && !r.ver_como))) { estado.verComo = null; escribir(claveVerComo(), null); pintarVerComo(); }
+    revisarVersion();
   }
 
   function usarListas(productos, ubicaciones) {
@@ -931,6 +933,8 @@
       estado.listo = true;
       history.replaceState({ p: 'existencias', n: 0 }, '');
       mostrar({ p: 'existencias', n: 0 });
+      // La primera vez que esta persona entra en este teléfono ve el aviso de privacidad.
+      if (avisoPendiente() && !ventanaActual) mostrarAviso();
     }
     arriba();
     // Arranque rápido: con lo último guardado en el teléfono se entra al instante
@@ -2383,7 +2387,14 @@
     var rolesAlta = [{ valor: 'VENDEDOR', texto: 'Vendedor' }, { valor: 'ALMACEN', texto: 'Almacén' }, { valor: 'ADMINISTRATIVO', texto: 'Administrativo' }];
     if (admin) rolesAlta.push({ valor: 'ADMIN', texto: 'Admin' });
     $vista.innerHTML = '<h2>Ajustes</h2>' +
-      '<div class="panel"><h3>Versión</h3><p id="ajVersion">App: versión ' + esc(VERSION_APP) + (estado.versionServidor ? ' · Servidor: versión ' + esc(estado.versionServidor) : '') + '</p></div>' +
+      '<div class="panel" id="ajVerPanel">' + htmlVersion('') + '</div>' +
+      '<div class="panel"><h3>Aviso de privacidad</h3><p class="sub">Qué datos guarda la app, para qué se usan y cómo se cuidan.</p>' +
+        '<button class="btn sec" type="button" id="avisoLeer">Leer aviso de privacidad</button>' +
+        (admin ? '<p class="sub">Llena los datos de la empresa que completan el aviso (los ven todos los usuarios). Te recomiendo que un abogado revise el texto antes de usarlo con clientes.</p>' +
+          '<form id="fAviso"><label for="avResp">Razón social</label><input id="avResp" name="responsable" maxlength="150" value="' + esc((estado.avisoPriv || {}).responsable || '') + '">' +
+          '<label for="avDom">Domicilio</label><input id="avDom" name="domicilio" maxlength="250" value="' + esc((estado.avisoPriv || {}).domicilio || '') + '">' +
+          '<label for="avCon">Contacto para dudas sobre los datos (correo o teléfono)</label><input id="avCon" name="contacto" maxlength="150" value="' + esc((estado.avisoPriv || {}).contacto || '') + '">' +
+          '<button class="btn" type="submit">Guardar datos del aviso</button></form>' : '') + '</div>' +
       (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3><p class="sub">Prueba la app como la ve otro perfil: mismos permisos y mismas pantallas. Arriba verás una franja para volver a Admin. Lo que guardes queda a tu nombre, con la marca del perfil.</p>' +
         '<label for="vcRol">Perfil</label><select id="vcRol"><option value="">Elige</option><option value="VENDEDOR">Vendedor</option><option value="ALMACEN">Almacén</option><option value="ADMINISTRATIVO">Administrativo</option></select>' +
         '<div id="vcVendedorCaja" class="oculto"><label for="vcVendedor">¿Qué vendedor? (para ver su camioneta)</label><select id="vcVendedor"><option value="">Sin camioneta</option></select></div>' +
@@ -2411,6 +2422,23 @@
       '<label>PIN nuevo (6 a 8 dígitos)</label><input name="pin_nuevo" type="password" inputmode="numeric" required>' +
       '<button class="btn" type="submit">Cambiar PIN</button></form></div>' +
       '<button class="btn sec" id="salir" type="button">Salir</button>';
+
+    // ----- versión y aviso de privacidad -----
+    conectarVersion();
+    document.getElementById('avisoLeer').onclick = function () { mostrarAviso(); };
+    if (document.getElementById('fAviso')) {
+      document.getElementById('fAviso').onsubmit = function (ev) {
+        ev.preventDefault();
+        var b = this.querySelector('button[type=submit]');
+        enviando(b, true);
+        llamar('guardarAvisoPrivacidad', formulario('fAviso')).then(function (r) {
+          enviando(b, false);
+          estado.avisoPriv = r;
+          cargarBase().catch(function () {});
+          avisar('Datos del aviso guardados.');
+        }).catch(function (e) { enviando(b, false); avisarError(e); });
+      };
+    }
 
     // ----- ver como -----
     if (document.getElementById('vcRol')) {
@@ -2771,6 +2799,165 @@
   });
   window.addEventListener('offline', function () { marcarSenal(true); });
 
+
+  // ---------- versión de la app y del servidor (v6) ----------
+  //
+  // En Ajustes: si la app y el servidor van iguales, un solo número ("JEA versión 6"); si no,
+  // las dos y el botón Actualizar. Cuando el servidor es más nuevo que la app, arriba sale
+  // "Hay versión nueva de JEA" con su botón. Actualizar pide a GitHub la pantalla nueva y
+  // recarga sin cerrar la app; si GitHub todavía da la copia anterior (tarda unos minutos
+  // en publicar), lo dice.
+
+  var actualizando = false, recargandoApp = false;
+
+  /** Número principal de una versión ('6.0' → 6). */
+  function numVersion(v) { var n = parseInt(String(v || '').split('.')[0], 10); return isFinite(n) ? n : 0; }
+  function servidorMasNuevo() { return !!estado.versionServidor && numVersion(estado.versionServidor) > numVersion(VERSION_APP); }
+
+  function htmlVersion(mensaje) {
+    var s = estado.versionServidor;
+    var iguales = !!s && numVersion(s) === numVersion(VERSION_APP);
+    var linea = iguales ? 'JEA versión ' + VERSION_APP
+      : 'App: versión ' + VERSION_APP + ' · Servidor: ' + (s ? 'versión ' + numVersion(s) : 'sin revisar (sin señal)');
+    var boton = s && !iguales ? '<button class="btn" type="button" id="ajActualizar">Actualizar</button>'
+      : '<button class="btn sec" type="button" id="ajBuscar">Buscar actualización</button>';
+    return '<h3>Versión</h3><p id="ajVersion">' + esc(linea) + '</p>' + boton + '<p class="sub" id="ajVerMsg" role="status">' + esc(mensaje || '') + '</p>';
+  }
+
+  function conectarVersion() {
+    ['ajActualizar', 'ajBuscar'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.onclick = function () { actualizarApp(); };
+    });
+  }
+
+  /** Vuelve a pintar el recuadro de versión de Ajustes (si está abierto), sin perder el mensaje. */
+  function pintarVersionAjustes() {
+    var p = document.getElementById('ajVerPanel');
+    if (!p) return;
+    var m = document.getElementById('ajVerMsg');
+    p.innerHTML = htmlVersion(m ? m.textContent : '');
+    conectarVersion();
+  }
+
+  /** Franja de arriba "Hay versión nueva de JEA [Actualizar]". */
+  function franjaNueva() {
+    var el = document.getElementById('actualiza');
+    if (!el || actualizando) return;
+    clearTimeout(franjaVersion.reloj);
+    el.classList.remove('oculto', 'listo');
+    el.onclick = null;
+    el.innerHTML = '<span>Hay versión nueva de JEA.</span> <button type="button" class="btn-franja" id="franjaActualizar">Actualizar</button>';
+    document.getElementById('franjaActualizar').onclick = function () { actualizarApp(); };
+  }
+
+  function revisarVersion() {
+    pintarVersionAjustes();
+    var el = document.getElementById('actualiza');
+    if (servidorMasNuevo()) franjaNueva();
+    else if (el && document.getElementById('franjaActualizar')) el.classList.add('oculto');
+  }
+
+  /** Mensaje de la búsqueda: en Ajustes, en su recuadro; en otra pantalla, en la franja de arriba. */
+  function mensajeAct(texto, fin) {
+    var m = document.getElementById('ajVerMsg');
+    if (m) { m.textContent = texto; return; }
+    franjaVersion(texto, !!fin);
+  }
+
+  function recargarApp() {
+    if (recargandoApp) return;
+    recargandoApp = true;
+    location.reload();
+  }
+
+  /** Espera a que la pantalla nueva quede instalada y recarga (sin cerrar la app). */
+  function esperarNueva(sw) {
+    function revisar() { if (sw.state === 'activated' || sw.state === 'redundant') recargarApp(); }
+    if (sw.addEventListener) sw.addEventListener('statechange', revisar);
+    revisar();
+    setTimeout(recargarApp, 20000);
+  }
+
+  function actualizarApp() {
+    if (actualizando) return;
+    if (navigator.onLine === false) return mensajeAct('Sin señal. Intenta cuando vuelva la señal.', true);
+    actualizando = true;
+    mensajeAct('Buscando versión nueva…');
+    // Primero se pregunta al servidor su versión (por si ya cambió).
+    var base = estado.token ? cargarBase().catch(function () {}) : Promise.resolve();
+    base.then(function () {
+      var sw = navigator.serviceWorker;
+      if (!sw || !sw.getRegistration) { recargarApp(); return; }
+      return sw.getRegistration().then(function (reg) {
+        if (!reg) { recargarApp(); return; }
+        return reg.update().then(function () {
+          var nueva = reg.installing || reg.waiting;
+          if (nueva) { mensajeAct('Actualizando…'); esperarNueva(nueva); return; }
+          // GitHub dio la misma pantalla que ya tienes.
+          actualizando = false;
+          if (servidorMasNuevo()) mensajeAct('Se está publicando, intenta en unos minutos.', true);
+          else if (estado.versionServidor && numVersion(VERSION_APP) > numVersion(estado.versionServidor)) mensajeAct('La app ya está en la versión ' + VERSION_APP + '; el servidor se está publicando. Intenta en unos minutos.', true);
+          else mensajeAct('Ya tienes la versión más reciente.', true);
+        });
+      });
+    }).catch(function () {
+      actualizando = false;
+      mensajeAct('No se pudo buscar la versión nueva. Intenta de nuevo.', true);
+    });
+  }
+
+  // ---------- aviso de privacidad (v6) ----------
+  //
+  // Cada persona lo ve la primera vez que entra en este teléfono y siempre en Ajustes.
+  // Si el texto cambia, sube AVISO_VERSION para que todos lo vean otra vez.
+
+  var AVISO_VERSION = 1;
+
+  function claveAviso() { return 'jea_privacidad:' + (estado.usuario ? estado.usuario.id : ''); }
+  function avisoPendiente() { return !!estado.usuario && leer(claveAviso()) !== AVISO_VERSION; }
+
+  function porLlenar(valor, que) {
+    return valor ? esc(valor) : '<span class="por-llenar">[Por llenar: ' + esc(que) + ']</span>';
+  }
+
+  function htmlAviso() {
+    var a = estado.avisoPriv || {};
+    return '<div class="aviso-priv">' +
+      '<p>Este aviso explica qué datos guarda JEA, para qué se usan y cómo se cuidan.</p>' +
+      '<h3>Quién es responsable</h3>' +
+      '<p>' + porLlenar(a.responsable, 'razón social') + ', con domicilio en ' + porLlenar(a.domicilio, 'domicilio') + '. ' +
+      'Para dudas sobre los datos: ' + porLlenar(a.contacto, 'correo o teléfono de contacto') + '.</p>' +
+      '<h3>Qué datos guarda</h3><ul>' +
+      '<li>De clientes: nombre, RFC, datos de contacto, lo que compran, lo que deben y sus pagos.</li>' +
+      '<li>De proveedores: nombre, RFC, datos de contacto, compras y pagos.</li>' +
+      '<li>De quien usa la app: nombre, usuario, perfil, y la fecha y hora de cada entrada y de cada cambio.</li></ul>' +
+      '<h3>Para qué se usan</h3>' +
+      '<p>Solo para llevar el inventario, las ventas, los cobros y los pagos de la empresa. No se venden ni se comparten con nadie fuera de la empresa, salvo que la ley lo pida.</p>' +
+      '<h3>Quién los ve</h3>' +
+      '<p>Cada perfil ve solo lo que necesita para su trabajo. Costos y márgenes solo los ve quien tiene permiso.</p>' +
+      '<h3>Cómo se cuidan</h3><ul>' +
+      '<li>Se guardan en una hoja de cálculo de Google de la empresa.</li>' +
+      '<li>Nombres y RFC de clientes y proveedores, costos y márgenes se guardan cifrados.</li>' +
+      '<li>Se entra con usuario y PIN, y la sesión se cierra sola.</li>' +
+      '<li>Cada cambio queda registrado con nombre, fecha y hora.</li>' +
+      '<li>Este teléfono guarda una copia para trabajar sin señal; se borra al tocar Salir.</li></ul>' +
+      '<h3>Lo que te toca a ti</h3>' +
+      '<p>No compartas tu PIN. No mandes capturas ni copies datos de clientes fuera de la app. Si pierdes el teléfono, avisa al administrador para que cambie tu PIN y se cierre tu sesión.</p>' +
+      '<h3>Derechos de las personas</h3>' +
+      '<p>Cualquier persona cuyos datos estén aquí puede pedir verlos, corregirlos, borrarlos o que ya no se usen (derechos ARCO), escribiendo al contacto de arriba.</p>' +
+      '</div>';
+  }
+
+  function mostrarAviso() {
+    ventana({
+      titulo: 'Aviso de privacidad',
+      html: htmlAviso() + '<button class="btn" type="button" id="avisoOk">Entendido</button>',
+      alCerrar: function () { if (estado.usuario) escribir(claveAviso(), AVISO_VERSION); }
+    });
+    document.getElementById('avisoOk').onclick = function () { cerrarVentana(); };
+  }
+
   // ---------- versión nueva ----------
   //
   // Cuando llega una versión nueva de la pantalla se avisa arriba: "Actualizando a la versión N…"
@@ -2780,10 +2967,11 @@
     var el = document.getElementById('actualiza');
     if (!el) return;
     el.textContent = texto;
+    el.onclick = null;
     el.classList.remove('oculto');
     el.classList.toggle('listo', !!listo);
     clearTimeout(franjaVersion.reloj);
-    if (listo) franjaVersion.reloj = setTimeout(function () { el.classList.add('oculto'); }, 5000);
+    if (listo) franjaVersion.reloj = setTimeout(function () { if (servidorMasNuevo()) franjaNueva(); else el.classList.add('oculto'); }, 5000);
   }
 
   /** ¿Hay algo escrito a medias? Entonces no se recarga sola la pantalla. */
@@ -2813,8 +3001,8 @@
     // La versión nueva ya tomó el control: se recarga para usarla (si no estás escribiendo).
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!habiaControl || recargando) return;
-      function recargar() { recargando = true; location.reload(); }
-      if (!escribiendo()) return recargar();
+      function recargar() { recargando = true; recargarApp(); }
+      if (actualizando || !escribiendo()) return recargar();
       franjaVersion('Hay una versión nueva. Toca aquí para usarla.');
       document.getElementById('actualiza').onclick = recargar;
     });
