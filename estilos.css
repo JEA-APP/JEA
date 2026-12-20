@@ -80,8 +80,10 @@
   .ventana-cab { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; background: var(--panel); padding: 12px 0 4px; z-index: 1; }
   .ventana-cab h2 { margin: 0; font-size: 18px; }
   .ventana-x { border: 0; background: none; font-size: 28px; line-height: 1; padding: 4px 8px; color: var(--suave); }
-  .ventana-pregunta { position: sticky; bottom: 0; background: #fff; border: 1px solid var(--borde); border-radius: 10px; padding: 12px; margin-top: 12px; box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
-  .ventana-pregunta p { margin: 0 0 4px; }
+  /* v7: "¿Descartar cambios?" flota al centro de la pantalla, encima de la ventana. */
+  .ventana-pregunta { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 20, 30, .45); }
+  .pregunta-caja { background: #fff; border-radius: 14px; padding: 16px; width: 100%; max-width: 360px; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  .pregunta-caja p { margin: 0 0 4px; }
   .fila.botones { margin-top: 6px; }
   button.btn.peligro { background: var(--peligro); }
   button.enlace { border: 0; background: none; color: var(--acento); text-decoration: underline; padding: 2px 0; font-size: 14px; }
@@ -133,3 +135,25 @@
 .aviso-priv p, .aviso-priv li { font-size: 14px; line-height: 1.45; }
 .aviso-priv ul { margin: 4px 0; padding-left: 20px; }
 .por-llenar { background: #fff3cd; color: #7a5200; padding: 0 4px; border-radius: 4px; }
+
+  /* v7 */
+  .obligatorio { color: var(--peligro); }
+  /* Filas con etiqueta y campo: misma altura aunque una etiqueta sea más larga. */
+  .fila-alineada > div { display: flex; flex-direction: column; justify-content: flex-end; }
+  .fila-alineada label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details#fpMas { margin-top: 14px; border-top: 1px solid var(--borde); padding-top: 6px; }
+  details > summary { cursor: pointer; font-weight: bold; padding: 8px 0; color: var(--acento); }
+  .opciones-dos { display: flex; gap: 8px; margin: 6px 0 4px; }
+  .opciones-dos .chip { flex: 1; padding: 10px; font-size: 15px; }
+  .renglon.reciente { border-color: var(--acento); box-shadow: 0 0 0 2px #b9e0cf; }
+  .renglon .mov-cab span { white-space: nowrap; }
+  details.revisar > summary { display: flex; justify-content: space-between; align-items: center; color: var(--texto); }
+  details.revisar .contador { background: #b54708; color: #fff; border-radius: 999px; min-width: 28px; padding: 2px 10px; text-align: center; font-size: 14px; }
+  details.revisar .lista { margin-top: 8px; }
+  .acciones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .acciones .btn-chico { margin-left: 0; }
+  .aviso .enlace-aviso { border: 1px solid #fff; background: transparent; color: #fff; border-radius: 8px; padding: 4px 10px; margin-left: 10px; font-size: 14px; }
+  .datos-guardados { background: #f1f2f5; border: 1px solid var(--borde); border-radius: 8px; padding: 10px; color: var(--suave); font-size: 14px; }
+  .datos-guardados div { margin-bottom: 4px; }
+  table.permisos button.celda { width: 100%; border: 1px solid var(--borde); background: #fff; border-radius: 6px; padding: 6px 4px; font-size: 14px; }
+  table.permisos button.celda.cambiada { border-color: var(--acento); background: #eef7f3; font-weight: bold; }

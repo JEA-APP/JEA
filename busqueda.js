@@ -83,7 +83,8 @@
       var texto = normalizar(c.texto);
       var nombre = normalizar(c.nombre || c.texto);
       return { item: item, pos: pos, texto: texto, nombre: nombre, palabras: texto.split(' ').filter(Boolean),
-        codigos: variantesCodigo(c.codigo), clave: normalizar(c.clave).replace(/ /g, '') };
+        // v7: codigo puede ser una lista (código de pieza, de caja y los anteriores).
+        codigos: [].concat(c.codigo || []).reduce(function (a, x) { return a.concat(variantesCodigo(x)); }, []), clave: normalizar(c.clave).replace(/ /g, '') };
     });
   }
 
