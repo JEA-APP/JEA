@@ -216,3 +216,65 @@
   .pf-nota .pf-texto { flex: 1; }
   .iva-tabla td { padding: 2px 8px 2px 0; font-size: 14px; }
   .mas-barato { color: #1f7a4d; font-weight: 600; }
+
+/* v12: vista para computadora (desde 1024 px de ancho). Una sola app: en el teléfono nada cambia. */
+.menu-otros { display: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tabla-datos th.num, .tabla-datos td.num { text-align: right; white-space: nowrap; }
+@media (min-width: 1024px) {
+  body.con-menu { padding: 48px 0 0 232px; }
+  body.con-menu .barra { position: fixed; top: 0; left: 0; right: 0; height: 48px; padding: 0 24px; z-index: 4; }
+  body.con-menu .senal, body.con-menu .actualiza, body.con-menu .ver-como { top: 48px; }
+  /* Menú a la izquierda con todas las secciones: primero los botones de cada quien, luego lo demás. */
+  body.con-menu .menu { position: fixed; top: 48px; left: 0; bottom: 0; width: 232px; max-width: none; margin: 0; display: flex; flex-direction: column;
+    align-items: stretch; gap: 2px; padding: 12px 10px 16px; border: 0; border-right: 1px solid var(--borde); overflow-y: auto; z-index: 3; }
+  body.con-menu .menu .menu-otros { display: contents; }
+  body.con-menu .menu button { flex: none; width: 100%; flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 8px; color: var(--texto); text-align: left; box-shadow: none; cursor: pointer; }
+  body.con-menu .menu button .ico { font-size: 18px; width: 24px; text-align: center; flex: none; }
+  body.con-menu .menu button .txt { font-size: 15px; }
+  body.con-menu .menu button:hover { background: #eef1f4; }
+  body.con-menu .menu button.activo { background: #e3f1eb; color: var(--acento); font-weight: bold; box-shadow: inset 3px 0 0 var(--acento); }
+  body.con-menu .menu #menuMas.activo.por-otro { background: none; color: var(--texto); font-weight: normal; box-shadow: none; }
+  body.con-menu .menu .menu-otros > button:first-child, body.con-menu .menu #menuMas { margin-top: 8px; border-top: 1px solid var(--borde); border-radius: 0 0 8px 8px; padding-top: 12px; }
+  /* Contenido: las listas usan todo el ancho; los formularios se quedan a un ancho cómodo. */
+  body.con-menu .vista { max-width: 1480px; margin: 0 auto; padding: 20px 28px 40px; }
+  body.con-menu .vista[data-ancho="form"] { max-width: 980px; }
+  body.con-menu .pie { padding: 0 24px 24px; }
+  body.con-menu .vista[data-ancho="ancha"] button.btn { width: auto; min-width: 200px; padding: 10px 22px; }
+  body.con-menu .vista[data-ancho="ancha"] .fila > button.btn, body.con-menu .vista[data-ancho="ancha"] .fila.botones button.btn { width: 100%; }
+  /* Tarjetas en cuadrícula. */
+  body.con-menu .lista.tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; align-items: start; }
+  body.con-menu .lista.tarjetas > li { margin-bottom: 0; }
+  body.con-menu .lista li.clic:hover { border-color: var(--acento); }
+  body.con-menu .mas-lista { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  body.con-menu .alm-acciones { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+  /* Ajustes en dos columnas. */
+  body.con-menu .vista[data-p="ajustes"] { column-count: 2; column-gap: 16px; }
+  body.con-menu .vista[data-p="ajustes"] > h2 { column-span: all; }
+  body.con-menu .vista[data-p="ajustes"] > .panel { break-inside: avoid; display: inline-block; width: 100%; }
+  /* Ventanas un poco más anchas. */
+  body.con-menu .ventana-caja { max-width: 760px; }
+  /* Filtros de Productos en una fila: buscador y categoría. */
+  .filtros-escritorio { display: grid; grid-template-columns: 1fr 280px; gap: 12px; align-items: end; }
+  .filtros-escritorio .filtro-cat label { margin-top: 0; }
+  .filtros-escritorio #catChips, .filtros-escritorio #catNuevoCod { grid-column: 1 / -1; }
+  .filtros-escritorio #catChips:empty, .filtros-escritorio #catNuevoCod:empty { display: none; }
+  /* Tablas de Productos y Caducidades. */
+  .tabla-marco { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; margin-top: 12px; }
+  table.tabla-datos { font-size: 14px; }
+  table.tabla-datos th { background: #f1f3f6; color: var(--suave); font-size: 13px; font-weight: bold; padding: 9px 10px; white-space: nowrap; }
+  table.tabla-datos th.ub { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  table.tabla-datos th.ordenar button { border: 0; background: none; font: inherit; color: inherit; padding: 0; cursor: pointer; }
+  table.tabla-datos th.ordenar button:hover { color: var(--acento); }
+  table.tabla-datos th.activo { color: var(--acento); }
+  table.tabla-datos td { padding: 8px 10px; vertical-align: top; }
+  table.tabla-datos tbody tr:last-child td { border-bottom: 0; }
+  table.tabla-datos tr.clic { cursor: pointer; }
+  table.tabla-datos tr.clic:hover td { background: #f3faf7; }
+  table.tabla-datos tr.inactivo td { opacity: .6; }
+  table.tabla-datos td.sku { white-space: nowrap; color: var(--suave); font-size: 13px; }
+  table.tabla-datos td.vacio { color: var(--suave); padding: 16px; }
+  table.tabla-datos .btn-chico { margin-left: 0; white-space: nowrap; }
+  table.tabla-datos .etq { white-space: nowrap; }
+}
