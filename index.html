@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Solo se cargan archivos de este mismo sitio y solo se habla con el servidor de Apps Script. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0b6e4f">
@@ -22,16 +22,8 @@
   <div id="actualiza" class="actualiza oculto" role="status"></div>
   <div id="senal" class="senal oculto" role="status">Sin señal: ves lo último guardado en el teléfono. Ventas, cobros, movimientos y conteos se envían solos al volver la señal.</div>
 
-  <nav id="menu" class="menu oculto">
-    <button data-vista="existencias">Existencias</button>
-    <button data-vista="ventas" data-permiso="ventas:VER">Ventas</button>
-    <button data-vista="catalogo" data-permiso="productos:VER">Catálogo</button>
-    <button data-vista="mover" data-permiso="mover:EDITAR">Mover</button>
-    <button data-vista="conteo" data-permiso="contar:EDITAR">Conteo</button>
-    <button data-vista="entradas" data-permiso="entradas:EDITAR">Entradas</button>
-    <button data-vista="revisar" data-permiso="revisar:VER">Revisar</button>
-    <button data-vista="ajustes">Ajustes</button>
-  </nav>
+  <!-- v10: barra de abajo con 4 botones y "Más" (se arma según el perfil). -->
+  <nav id="menu" class="menu barra-abajo oculto" aria-label="Secciones"></nav>
 
   <main id="vista" class="vista"><p>Cargando…</p></main>
   <footer id="pie" class="pie"></footer>
@@ -45,6 +37,13 @@
       <div id="escCamara" class="escaner-camara oculto">
         <video id="escVideo" playsinline muted></video>
         <div class="escaner-guia"></div>
+      </div>
+      <!-- v10: zoom (abre en 2x) y linterna, como en NODO. Solo salen si el teléfono los permite. -->
+      <div id="escControles" class="escaner-controles oculto">
+        <button type="button" class="btn-chico" id="escMenos" aria-label="Menos zoom">−</button>
+        <span id="escZoom" class="escaner-zoom" aria-live="polite">2x</span>
+        <button type="button" class="btn-chico" id="escMas" aria-label="Más zoom">+</button>
+        <button type="button" class="btn-chico oculto" id="escLuz" aria-pressed="false">Linterna</button>
       </div>
       <p id="escMsg" class="sub" role="status"></p>
       <form id="fEsc">

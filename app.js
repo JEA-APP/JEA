@@ -29,12 +29,12 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '9';
+  var VERSION_APP = '10';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
   var estado = { api: null, token: null, caduca: 0, usuario: null, productos: [], ubicaciones: [], permisos: null, versionServidor: '',
-    vista: 'existencias', sinSenal: false, listo: false, gen: 0, lotes: {},
+    vista: '', sinSenal: false, listo: false, gen: 0, lotes: {},
     // verComo: { rol, vendedor_id, nombre } cuando el administrador ve la app como otro perfil ("Ver como").
     // categorias: [{ id, nombre, abrev, activo }]; minimos: { producto_id: [pieza, caja] } para quien vende.
     verComo: null, categorias: [], minimos: null,
@@ -344,6 +344,10 @@
     // El servidor confirma quién eres (si cambió tu perfil o tu nombre, se actualiza aquí).
     if (r.usuario && estado.usuario && r.usuario.id === estado.usuario.id) { estado.usuario = r.usuario; guardarSesion(); }
     if (Array.isArray(r.categorias)) estado.categorias = r.categorias;
+    // v10: botones de la barra y logo de la empresa.
+    if (typeof r.mi_barra === 'string') estado.miBarra = r.mi_barra;
+    if (r.barras_perfil && typeof r.barras_perfil === 'object') estado.barrasPerfil = r.barras_perfil;
+    if ('logo_ver' in r) revisarLogo(r.logo_ver || '');
     // El servidor no reconoce "Ver como" (servidor anterior o ya no eres administrador): se quita.
     if (estado.verComo && (!esAdminReal() || ('ver_como' in r && !r.ver_como))) { estado.verComo = null; escribir(claveVerComo(), null); pintarVerComo(); }
     revisarVersion();
@@ -495,7 +499,9 @@
 
   // v7: también DataMatrix y QR (los GS1 de medicamentos traen lote y caducidad).
   var FORMATOS_CODIGO = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'data_matrix', 'qr_code', 'itf'];
-  var escaner = { abierto: false, flujo: null, detector: null, alLeer: null, reloj: null };
+  var escaner = { abierto: false, flujo: null, detector: null, alLeer: null, reloj: null,
+    // v10: zoom (real del teléfono o recortando la imagen) y linterna.
+    zoom: 2, zoomReal: null, luz: false, lienzo: null };
   // Para quitar un paso del historial sin cambiar de pantalla (escáner o ventana que se cierra).
   var ignorarPop = 0, despuesPop = null;
   function volverSilencioso(despues) {
@@ -508,9 +514,33 @@
     return '<button type="button" class="btn-cam" id="' + esc(id) + '" aria-label="Escanear código de barras" title="Escanear código de barras">' + ICONO_CAMARA + '</button>';
   }
 
-  function conEscaner(idBoton, alLeer) {
+  function conEscaner(idBoton, alLeer, op) {
+    op = op || {};
     var b = document.getElementById(idBoton);
-    if (b) b.onclick = function () { abrirEscaner(alLeer); };
+    if (!b) return;
+    b.onclick = function () { abrirEscaner(alLeer); };
+    // v10: lector Bluetooth (funciona como teclado): escribe el código en el buscador y da Enter.
+    // Enter no envía el formulario: si lo escrito es un código, se usa como si se hubiera escaneado.
+    var caja = b.parentNode && b.parentNode.querySelector('input');
+    if (caja) caja.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      var v = caja.value.trim();
+      if (!esCodigoLeido(v)) return;
+      // Donde el código agrega algo (Vender, Entradas) la caja se limpia para el siguiente.
+      if (op.limpiar) { caja.value = ''; caja.dispatchEvent(new Event('input')); }
+      alLeer(v);
+    });
+    // El buscador de la pantalla (no el de una ventana) recibe lo que el lector escriba sin tocar ninguna caja.
+    if (caja && caja.type === 'search' && !(b.closest && b.closest('.ventana'))) estado.alLector = alLeer;
+  }
+
+  /** ¿Parece un código de barras (lector o escrito)? Números/letras sin espacios, o GS1 con lote y caducidad. */
+  function esCodigoLeido(v) {
+    v = String(v || '').trim();
+    if (!v || /\s/.test(v)) return !!leerGS1(v);
+    if (productoPorCodigo(v)) return true;
+    return /^[0-9]{6,20}$/.test(v) || (/^[0-9A-Za-z-]{6,40}$/.test(v) && /[0-9]/.test(v)) || !!leerGS1(v);
   }
 
   function camaraDisponible() {
@@ -523,13 +553,17 @@
     if (escaner.abierto) return;
     escaner.abierto = true;
     escaner.alLeer = alLeer;
+    escaner.zoom = ZOOM_INICIO; escaner.zoomReal = null; escaner.luz = false;
     // El botón Atrás del teléfono cierra el escáner en vez de salir de la pantalla.
     history.pushState(Object.assign({}, history.state, { escaner: true, n: nivel() + 1 }), '');
     document.getElementById('escaner').classList.remove('oculto');
     document.getElementById('escCamara').classList.add('oculto');
+    document.getElementById('escControles').classList.add('oculto');
     document.getElementById('escCodigo').value = '';
     if (!camaraDisponible()) {
-      mensajeEscaner('Este navegador no puede leer códigos con la cámara. Escribe el código.');
+      // iPhone (Safari) no trae el lector de códigos: se usa el lector Bluetooth o se escribe.
+      mensajeEscaner('Este teléfono no lee códigos con la cámara. Escribe el código o usa el lector Bluetooth.');
+      try { document.getElementById('escCodigo').focus(); } catch (e) { /* nada */ }
       return;
     }
     mensajeEscaner('Abriendo la cámara…');
@@ -538,7 +572,7 @@
       var formatos = FORMATOS_CODIGO.filter(function (f) { return soportados.indexOf(f) >= 0; });
       if (!formatos.length) throw new Error('formatos');
       escaner.detector = new BD({ formats: formatos });
-      return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     }).then(function (flujo) {
       if (!escaner.abierto) { flujo.getTracks().forEach(function (t) { t.stop(); }); return; }
       escaner.flujo = flujo;
@@ -546,7 +580,7 @@
       video.srcObject = flujo;
       document.getElementById('escCamara').classList.remove('oculto');
       mensajeEscaner('Apunta la cámara al código de barras.');
-      return Promise.resolve(video.play()).then(buscarCodigo);
+      return Promise.resolve(video.play()).then(function () { prepararZoom(); buscarCodigo(); });
     }).catch(function (e) {
       if (!escaner.abierto) return;
       document.getElementById('escCamara').classList.add('oculto');
@@ -556,12 +590,89 @@
     });
   }
 
+  // ---------- zoom y linterna (v10, como en NODO) ----------
+  //
+  // Abre en 2x. Si el teléfono da zoom de verdad (la mayoría de los Android), se usa ese; si no, la app
+  // recorta el centro de la imagen y lo amplía (en pantalla y para leer el código). La linterna solo sale
+  // si el teléfono la permite.
+
+  var ZOOM_INICIO = 2, ZOOM_PASOS = [1, 1.5, 2, 3, 4, 5];
+
+  function pistaVideo() { return escaner.flujo ? escaner.flujo.getVideoTracks()[0] : null; }
+
+  function prepararZoom() {
+    var t = pistaVideo();
+    var caps = {};
+    try { caps = t && typeof t.getCapabilities === 'function' ? t.getCapabilities() || {} : {}; } catch (e) { caps = {}; }
+    escaner.zoomReal = caps.zoom && Number(caps.zoom.max) > Number(caps.zoom.min || 1) ? { min: Number(caps.zoom.min) || 1, max: Number(caps.zoom.max) } : null;
+    document.getElementById('escControles').classList.remove('oculto');
+    var luz = document.getElementById('escLuz');
+    luz.classList.toggle('oculto', !caps.torch);
+    luz.setAttribute('aria-pressed', 'false');
+    aplicarZoom(ZOOM_INICIO);
+  }
+
+  function maxZoom() { return escaner.zoomReal ? Math.min(escaner.zoomReal.max, 10) : 4; }
+  function minZoom() { return escaner.zoomReal ? Math.max(1, escaner.zoomReal.min) : 1; }
+
+  function aplicarZoom(z) {
+    z = Math.max(minZoom(), Math.min(maxZoom(), z));
+    escaner.zoom = z;
+    var video = document.getElementById('escVideo');
+    var t = pistaVideo();
+    if (escaner.zoomReal && t && typeof t.applyConstraints === 'function') {
+      video.style.transform = '';
+      t.applyConstraints({ advanced: [{ zoom: z }] }).catch(function () {
+        // El teléfono dijo que tenía zoom pero no lo aceptó: se recorta la imagen.
+        escaner.zoomReal = null; aplicarZoom(z);
+      });
+    } else {
+      video.style.transform = z > 1 ? 'scale(' + z + ')' : '';
+    }
+    var txt = (Math.round(z * 10) / 10) + 'x';
+    document.getElementById('escZoom').textContent = txt;
+    document.getElementById('escMenos').disabled = z <= minZoom() + 0.01;
+    document.getElementById('escMas').disabled = z >= maxZoom() - 0.01;
+  }
+
+  function pasoZoom(dir) {
+    var z = escaner.zoom;
+    var pasos = ZOOM_PASOS.filter(function (x) { return x >= minZoom() - 0.01 && x <= maxZoom() + 0.01; });
+    var sig = dir > 0 ? pasos.filter(function (x) { return x > z + 0.01; })[0] : pasos.filter(function (x) { return x < z - 0.01; }).pop();
+    if (sig !== undefined) aplicarZoom(sig);
+  }
+
+  function cambiarLuz() {
+    var t = pistaVideo();
+    if (!t || typeof t.applyConstraints !== 'function') return;
+    var on = !escaner.luz;
+    t.applyConstraints({ advanced: [{ torch: on }] }).then(function () {
+      escaner.luz = on;
+      document.getElementById('escLuz').setAttribute('aria-pressed', String(on));
+    }).catch(function () { avisar('Este teléfono no deja prender la linterna desde la app.', true); document.getElementById('escLuz').classList.add('oculto'); });
+  }
+
+  /** Lo que se le da al lector: el video completo, o con zoom recortado, solo el centro ampliado. */
+  function imagenParaLeer(video) {
+    if (escaner.zoomReal || escaner.zoom <= 1.01 || !video.videoWidth) return video;
+    var z = escaner.zoom, w = Math.round(video.videoWidth / z), h = Math.round(video.videoHeight / z);
+    var c = escaner.lienzo || (escaner.lienzo = document.createElement('canvas'));
+    if (c.width !== w) c.width = w;
+    if (c.height !== h) c.height = h;
+    var ctx = c.getContext('2d');
+    if (!ctx) return video;
+    ctx.drawImage(video, Math.round((video.videoWidth - w) / 2), Math.round((video.videoHeight - h) / 2), w, h, 0, 0, w, h);
+    return c;
+  }
+
   function buscarCodigo() {
     if (!escaner.abierto || !escaner.detector) return;
     var video = document.getElementById('escVideo');
     function otraVez() { if (escaner.abierto) escaner.reloj = setTimeout(buscarCodigo, 200); }
     if (video.readyState < 2) return otraVez();
-    escaner.detector.detect(video).then(function (r) {
+    var img;
+    try { img = imagenParaLeer(video); } catch (e) { img = video; }
+    escaner.detector.detect(img).then(function (r) {
       var codigo = (r || []).map(function (x) { return String(x.rawValue || '').trim(); }).filter(Boolean)[0];
       if (codigo) leido(codigo); else otraVez();
     }, otraVez);
@@ -579,11 +690,14 @@
     if (!escaner.abierto) return;
     escaner.abierto = false;
     clearTimeout(escaner.reloj);
+    if (escaner.luz) { try { pistaVideo().applyConstraints({ advanced: [{ torch: false }] }); } catch (e) { /* nada */ } }
     if (escaner.flujo) escaner.flujo.getTracks().forEach(function (t) { t.stop(); });
-    escaner.flujo = null; escaner.detector = null; escaner.alLeer = null;
+    escaner.flujo = null; escaner.detector = null; escaner.alLeer = null; escaner.luz = false;
     var video = document.getElementById('escVideo');
+    video.style.transform = '';
     if (video.srcObject) { try { video.pause(); } catch (e) {} video.srcObject = null; }
     document.getElementById('escaner').classList.add('oculto');
+    document.getElementById('escControles').classList.add('oculto');
     if (regresar && history.state && history.state.escaner) {
       volverSilencioso(despues);
     } else if (despues) {
@@ -593,6 +707,25 @@
 
   function prepararEscaner() {
     document.getElementById('escCerrar').onclick = function () { cerrarEscaner(true); };
+    document.getElementById('escMenos').onclick = function () { pasoZoom(-1); };
+    document.getElementById('escMas').onclick = function () { pasoZoom(1); };
+    document.getElementById('escLuz').onclick = cambiarLuz;
+    // Lector Bluetooth sin tocar ninguna caja: teclas muy seguidas que terminan en Enter = un código.
+    var lector = { txt: '', t: 0 };
+    document.addEventListener('keydown', function (ev) {
+      var a = ev.target;
+      if (!estado.listo || escaner.abierto || ventanaActual || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (a && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)) return;
+      var ahora = Date.now();
+      if (ahora - lector.t > 80) lector.txt = '';
+      lector.t = ahora;
+      if (ev.key === 'Enter') {
+        var v = lector.txt; lector.txt = '';
+        if (v.length >= 6 && estado.alLector && esCodigoLeido(v)) { ev.preventDefault(); estado.alLector(v); }
+        return;
+      }
+      if (ev.key && ev.key.length === 1) lector.txt += ev.key;
+    });
     document.getElementById('fEsc').onsubmit = function (ev) {
       ev.preventDefault();
       var codigo = document.getElementById('escCodigo').value.trim();
@@ -610,36 +743,57 @@
   // (Existencias 0, pestaña 1, pantalla hija o ventana +1).
 
   var navPendiente = null; // qué hacer en el próximo popstate en vez de mostrar
+  var yendoInicio = false; // se pidió ir al inicio y el teléfono todavía no regresa
 
   function nivel() { var st = history.state; return st && typeof st.n === 'number' ? st.n : 0; }
 
+  /** v10: las pantallas viejas (Existencias y Catálogo) ahora viven en Productos. */
+  function normalizarSt(st) {
+    if (!st || !st.p) return null;
+    if (st.p === 'existencias') return Object.assign({}, st, { p: 'productos', modo: 'lotes' });
+    if (st.p === 'catalogo') return Object.assign({}, st, { p: 'productos', modo: '' });
+    return st;
+  }
+
   function mostrar(st) {
-    st = st && st.p ? st : { p: 'existencias', n: 0 };
+    st = normalizarSt(st) || Object.assign({}, stInicio(), { n: 0 });
+    // Si cambiaron los botones, el inicio (nivel 0) es el primero de la barra nueva.
+    if (!st.n && estado.usuario && !esInicio(st)) { st = Object.assign({}, stInicio(), { n: 0 }); try { history.replaceState(st, ''); } catch (e) { /* nada */ } }
     cerrarVentanaUI();
     estado.vista = st.p;
     estado.gen++;
     estado.repintar = null;
-    var pestana = { historial: 'existencias' }[st.p] || st.p;
-    Array.prototype.forEach.call(document.querySelectorAll('#menu button'), function (b) { b.classList.toggle('activo', b.dataset.vista === pestana); });
+    estado.alLector = null;
+    marcarBarra(st);
     if (st.p === 'historial') return verHistorial(st.lote);
-    ({ existencias: vistaExistencias, catalogo: vistaCatalogo, mover: vistaMover, conteo: vistaConteo, entradas: vistaEntradas, revisar: vistaRevisar, ajustes: vistaAjustes, ventas: vistaVentas }[st.p] || vistaExistencias)(st);
+    ({ productos: vistaProductos, almacenes: vistaAlmacenes, almacen: vistaAlmacen, mover: vistaMover, conteo: vistaConteo, entradas: vistaEntradas,
+      revisar: vistaRevisar, ajustes: vistaAjustes, ventas: vistaVentas, mas: vistaMas }[st.p] || vistaProductos)(st);
   }
 
-  /** Abre una pantalla hija (historial del lote): Atrás regresa a donde estabas. */
+  /** Abre una pantalla hija (historial del lote, un almacén, mover desde un almacén…): Atrás regresa a donde estabas. */
   function abrir(st) {
     st.n = nivel() + 1;
     history.pushState(st, '');
     mostrar(st);
   }
 
-  /** Cambia de pestaña. Las pestañas no se apilan: Atrás siempre lleva a Existencias. */
-  function ir(vista) {
+  /**
+   * Cambia de pestaña (un botón de la barra o de "Más"). Las pestañas no se apilan: Atrás siempre lleva
+   * al inicio de tu perfil (el primer botón de tu barra); desde el inicio, Atrás sale.
+   * x: id de un botón ('vender', 'mover'…), nombre de pantalla o el estado ({ p, sub, modo }).
+   */
+  function ir(x) {
+    var st = typeof x === 'string' ? stDe(x) : normalizarSt(x);
     var n = nivel();
-    if (vista === 'existencias') {
-      if (n > 0) { history.go(-n); return; } // al regresar se ve con sus filtros
-      return mostrar(history.state && history.state.p === 'existencias' ? history.state : { p: 'existencias', n: 0 });
+    if (mismoDestino(st, stInicio())) {
+      if (n > 0) { navPendiente = null; yendoInicio = true; history.go(-n); return; } // al regresar se ve con sus filtros
+      var actual = history.state;
+      if (!(actual && mismoDestino(normalizarSt(actual) || {}, st))) { actual = Object.assign({}, st, { n: 0 }); history.replaceState(actual, ''); }
+      return mostrar(actual);
     }
-    var st = { p: vista, n: 1 };
+    st = Object.assign({}, st, { n: 1 });
+    // Tocó otra pestaña mientras regresaba al inicio: se abre en cuanto llegue.
+    if (yendoInicio) { navPendiente = function () { history.pushState(st, ''); mostrar(st); }; return; }
     if (n === 0) { history.pushState(st, ''); return mostrar(st); }
     if (n === 1) { history.replaceState(st, ''); return mostrar(st); }
     navPendiente = function () { history.replaceState(st, ''); mostrar(st); };
@@ -648,8 +802,186 @@
 
   /** Desde una pantalla de detalle, vuelve a la anterior. */
   function regresar(defecto) {
-    if ((history.state || {}).p === 'historial') history.back();
+    if (nivel() > 1 || (history.state || {}).p === 'historial') history.back();
     else ir(defecto);
+  }
+
+  // ---------- barra de abajo (v10) ----------
+  //
+  // Como en NODO: 4 botones abajo y lo demás en "Más". El administrador elige los 4 de cada perfil
+  // (Ajustes > Botones de cada perfil) y cada quien puede cambiar los suyos ("Más" > Cambiar mis botones).
+  // El primer botón es donde abre la app. Cada quien ve solo lo que su perfil permite.
+
+  var DESTINOS = [
+    { id: 'vender', texto: 'Vender', ico: '🛒', st: { p: 'ventas', sub: 'vender' }, ver: function () { return puedeP('ventas', 'EDITAR'); } },
+    { id: 'notas', texto: 'Notas', ico: '🧾', st: { p: 'ventas', sub: 'notas' }, ver: function () { return puedeP('ventas', 'VER'); } },
+    { id: 'clientes', texto: 'Clientes', ico: '👥', st: { p: 'ventas', sub: 'clientes' }, ver: function () { return puedeP('clientes', 'VER'); } },
+    { id: 'pedidos', texto: 'Pedidos', ico: '📋', st: { p: 'ventas', sub: 'pedidos' }, ver: function () { return puedeP('pedidos', 'VER'); } },
+    { id: 'facturar', texto: 'Por facturar', ico: '🧮', st: { p: 'ventas', sub: 'facturar' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'ruta', texto: 'Cierre de ruta', ico: '🚚', st: { p: 'ventas', sub: 'ruta' }, ver: function () { return puedeP('cierre_ruta', 'VER') || !!miCamioneta(); } },
+    { id: 'ventas', texto: 'Ventas', ico: '💲', st: { p: 'ventas' }, ver: function () { return seccionesVentas().length > 0; } },
+    { id: 'productos', texto: 'Productos', ico: '📦', st: { p: 'productos' }, ver: function () { return true; } },
+    { id: 'lotes', texto: 'Caducidades', ico: '⏳', st: { p: 'productos', modo: 'lotes' }, ver: function () { return true; } },
+    { id: 'almacenes', texto: 'Almacenes', ico: '🏬', st: { p: 'almacenes' }, ver: function () { return puedeP('almacenes', 'VER') || puedeP('mover', 'EDITAR') || puedeP('contar', 'EDITAR') || puedeP('entradas', 'EDITAR'); } },
+    { id: 'mover', texto: 'Mover', ico: '🔀', st: { p: 'mover' }, ver: function () { return puedeP('mover', 'EDITAR'); } },
+    { id: 'entradas', texto: 'Entradas', ico: '📥', st: { p: 'entradas' }, ver: function () { return puedeP('entradas', 'EDITAR'); } },
+    { id: 'conteo', texto: 'Conteo', ico: '🔢', st: { p: 'conteo' }, ver: function () { return puedeP('contar', 'EDITAR'); } },
+    { id: 'revisar', texto: 'Revisar', ico: '⚠', st: { p: 'revisar' }, ver: function () { return puedeP('revisar', 'VER'); } },
+    { id: 'ajustes', texto: 'Ajustes', ico: '⚙', st: { p: 'ajustes' }, ver: function () { return true; } }
+  ];
+  // Los de siempre de cada perfil, mientras el administrador no elija otros.
+  var BARRA_INICIO = {
+    VENDEDOR: ['vender', 'clientes', 'productos', 'notas'],
+    ALMACEN: ['almacenes', 'productos', 'entradas', 'conteo'],
+    ADMINISTRATIVO: ['ventas', 'clientes', 'productos', 'facturar'],
+    ADMIN: ['ventas', 'productos', 'almacenes', 'revisar']
+  };
+  var ORDEN_RELLENO = ['ventas', 'vender', 'productos', 'almacenes', 'clientes', 'notas', 'revisar', 'ajustes'];
+
+  function destinoPorId(id) { return DESTINOS.filter(function (d) { return d.id === id; })[0] || null; }
+  function stDe(x) {
+    var d = destinoPorId(x);
+    if (d) return Object.assign({}, d.st);
+    return normalizarSt({ p: x });
+  }
+  function mismoDestino(a, b) {
+    a = a || {}; b = b || {};
+    if (a.p !== b.p) return false;
+    if (a.p === 'ventas') return (a.sub || '') === (b.sub || '');
+    if (a.p === 'productos') return (a.modo || '') === (b.modo || '');
+    return true;
+  }
+  /** ¿Es la pantalla de inicio (aunque se hayan cambiado sus apartados)? */
+  function esInicio(st) {
+    var ini = stInicio();
+    if (!st || st.p !== ini.p) return false;
+    if (ini.p === 'ventas') return true; // los apartados de Ventas se cambian ahí mismo
+    return true; // Productos: cambiar entre "Productos y precios" y "Caducidades" se hace ahí mismo
+  }
+  function lista(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+
+  /** Los 4 botones de esta persona: los suyos, o los de su perfil, o los de siempre; sin lo que no puede usar. */
+  function miBarra() {
+    var rol = rolEf();
+    var perfil = (estado.barrasPerfil || {})[rol] || [];
+    var propios = estado.verComo ? [] : lista(estado.miBarra);
+    var base = propios.length ? propios : (perfil.length ? perfil : (BARRA_INICIO[rol] || BARRA_INICIO.ADMIN));
+    var r = [];
+    base.concat(BARRA_INICIO[rol] || [], ORDEN_RELLENO).forEach(function (id) {
+      var d = destinoPorId(id);
+      if (r.length < 4 && d && r.indexOf(id) < 0 && d.ver()) r.push(id);
+    });
+    return r;
+  }
+
+  /** Donde abre la app: el primer botón de la barra. */
+  function stInicio() {
+    var b = estado.usuario ? miBarra() : [];
+    return b.length ? stDe(b[0]) : { p: 'productos' };
+  }
+
+  function pintarBarra() {
+    var menu = document.getElementById('menu');
+    if (!menu || !estado.usuario) return;
+    var barra = miBarra();
+    var otros = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && d.ver(); });
+    function boton(d, oculto) {
+      return '<button type="button" data-destino="' + d.id + '" data-vista="' + esc(d.st.p === 'productos' && d.st.modo === 'lotes' ? 'existencias' : d.st.p) + '"' + (oculto ? ' class="oculto" tabindex="-1" aria-hidden="true"' : '') + '>' +
+        '<span class="ico" aria-hidden="true">' + d.ico + '</span><span class="txt">' + esc(d.texto) + '</span></button>';
+    }
+    var sinPermiso = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && !d.ver(); });
+    menu.innerHTML = barra.map(function (id) { return boton(destinoPorId(id)); }).join('') +
+      // Lo que no está en la barra (se usa desde "Más") va escondido; lo que el perfil no puede usar, marcado como oculto.
+      '<span class="oculto menu-otros">' + otros.map(function (d) { return boton(d); }).join('') + sinPermiso.map(function (d) { return boton(d, true); }).join('') + '</span>' +
+      '<button type="button" data-vista="mas" id="menuMas"><span class="ico" aria-hidden="true">☰</span><span class="txt">Más</span></button>';
+    Array.prototype.forEach.call(menu.querySelectorAll('button'), function (b) {
+      b.onclick = function () { if (estado.listo) ir(b.dataset.destino || b.dataset.vista); };
+    });
+    marcarBarra(history.state && history.state.p ? normalizarSt(history.state) : null);
+  }
+
+  /** Marca el botón de la pantalla actual (o "Más" si no está en la barra). */
+  function marcarBarra(st) {
+    var menu = document.getElementById('menu');
+    if (!menu) return;
+    var botones = Array.prototype.slice.call(menu.querySelectorAll('button[data-destino]:not(.oculto)')).filter(function (b) { return !b.closest || !b.closest('.menu-otros'); });
+    var activo = null, escondido = null;
+    if (st) Array.prototype.forEach.call(menu.querySelectorAll('.menu-otros button[data-destino]:not(.oculto)'), function (b) {
+      if (!escondido && mismoDestino(destinoPorId(b.dataset.destino).st, st)) escondido = b;
+    });
+    if (st) {
+      var padre = { historial: { p: 'productos' }, almacen: { p: 'almacenes' } }[st.p];
+      botones.forEach(function (b) { if (!activo && mismoDestino(destinoPorId(b.dataset.destino).st, st)) activo = b; });
+      if (!activo && st.p === 'ventas') botones.forEach(function (b) { if (!activo && b.dataset.destino === 'ventas') activo = b; });
+      if (!activo && (st.p === 'mover' || st.p === 'entradas' || st.p === 'conteo') && st.ub) padre = { p: 'almacenes' };
+      if (!activo && padre) botones.forEach(function (b) { if (!activo && mismoDestino(destinoPorId(b.dataset.destino).st, padre)) activo = b; });
+      if (!activo && st.p !== 'historial') activo = document.getElementById('menuMas');
+    }
+    Array.prototype.forEach.call(menu.querySelectorAll('button'), function (b) {
+      b.classList.toggle('activo', b === activo || (b === escondido && activo && activo.id === 'menuMas'));
+      if (b === activo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+  }
+
+  /** "Más": lo que no está en la barra, y cambiar mis botones. */
+  function vistaMas() {
+    var barra = miBarra();
+    var otros = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && d.ver(); });
+    $vista.innerHTML = '<h2>Más</h2><div class="mas-lista">' + otros.map(function (d) {
+      return '<button type="button" class="mas-item" data-destino="' + d.id + '"><span class="ico" aria-hidden="true">' + d.ico + '</span>' + esc(d.texto) + '</button>';
+    }).join('') + '</div>' +
+      '<div class="panel"><h3>Mis botones de abajo</h3><p class="sub">Elige los 4 botones que ves abajo. El primero es donde abre la app.</p>' +
+      (estado.verComo ? '<p class="sub">Estás viendo la app como otro perfil: ves sus botones. Para cambiarlos usa Ajustes &gt; Botones de cada perfil.</p>'
+        : '<button type="button" class="btn sec" id="masBarra">Cambiar mis botones</button>') + '</div>';
+    Array.prototype.forEach.call(document.querySelectorAll('.mas-item'), function (b) { b.onclick = function () { ir(b.dataset.destino); }; });
+    var mb = document.getElementById('masBarra');
+    if (mb) mb.onclick = function () { editarBarra(null); };
+  }
+
+  /** Ventana para elegir 4 botones. rol null = los míos; un rol = los de ese perfil (administrador). */
+  function editarBarra(rol, alGuardar) {
+    var actual = rol ? (((estado.barrasPerfil || {})[rol] || []).length ? estado.barrasPerfil[rol] : BARRA_INICIO[rol]) : miBarra();
+    // Para mí, solo lo que puedo usar; para un perfil, todo (la app esconde lo que ese perfil no puede usar).
+    var opcionesD = DESTINOS.filter(function (d) { return rol ? true : d.ver(); });
+    function sel(i) {
+      return '<label for="brB' + i + '">' + (i === 0 ? 'Botón 1 (donde abre la app)' : 'Botón ' + (i + 1)) + '</label><select id="brB' + i + '">' +
+        (i ? '<option value="">(ninguno)</option>' : '') + opcionesD.map(function (d) {
+          return '<option value="' + d.id + '"' + (actual[i] === d.id ? ' selected' : '') + '>' + esc(d.texto) + '</option>';
+        }).join('') + '</select>';
+    }
+    var cuerpo = ventana({
+      titulo: rol ? 'Botones de ' + (NOMBRE_ROL[rol] || rol) : 'Mis botones de abajo',
+      html: '<form id="fBarra"><p class="sub">' + (rol ? 'Con estos 4 arranca cada persona de este perfil. Cada quien puede cambiar los suyos. Si el perfil no tiene permiso para uno, no le sale y se pone otro.'
+        : 'Lo demás queda en "Más".') + '</p>' + [0, 1, 2, 3].map(sel).join('') +
+        '<div class="fila botones"><button type="button" class="btn sec" id="brSiempre">' + (rol ? 'Volver a los de inicio' : 'Volver a los de siempre') + '</button>' +
+        '<button type="submit" class="btn">Guardar</button></div></form>',
+      hayCambios: function () { return false; }
+    });
+    function guardar(botones) {
+      var b = cuerpo.querySelector('button[type=submit]'); enviando(b, true);
+      var pedido = rol ? llamar('guardarBarraPerfil', { rol: rol, botones: botones.join(',') }) : llamar('guardarMiBarra', { botones: botones.join(',') });
+      pedido.then(function (r) {
+        if (rol) estado.barrasPerfil = r.barras_perfil || estado.barrasPerfil;
+        else estado.miBarra = r.mi_barra || '';
+        recordarBarra();
+        avisar(botones.length ? 'Botones guardados.' : 'Listo: volviste a los botones de siempre.');
+        pintarBarra();
+        cerrarVentana(false, alGuardar);
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    }
+    document.getElementById('brSiempre').onclick = function () { guardar([]); };
+    cuerpo.querySelector('#fBarra').onsubmit = function (ev) {
+      ev.preventDefault();
+      var botones = [0, 1, 2, 3].map(function (i) { return document.getElementById('brB' + i).value; }).filter(Boolean);
+      if (botones.some(function (x, i) { return botones.indexOf(x) !== i; })) return avisar('Un botón está repetido.', true);
+      guardar(botones);
+    };
+  }
+
+  /** Lo de la barra se guarda con lo demás de datosBase (para abrir igual sin señal). */
+  function recordarBarra() {
+    var g = leer(claveCache('datosBase', {}));
+    if (g && g.data) { g.data.mi_barra = estado.miBarra || ''; g.data.barras_perfil = estado.barrasPerfil || {}; escribir(claveCache('datosBase', {}), g); }
   }
 
   /** Recuerda filtros de la pantalla actual, para que Atrás la deje como estaba. */
@@ -666,6 +998,7 @@
       if (despues) despues();
       return;
     }
+    yendoInicio = false;
     if (escaner.abierto) { cerrarEscaner(false); return; }
     if (ventanaActual) { pedirCerrar(true); return; }
     if (navPendiente) { var f = navPendiente; navPendiente = null; f(); return; }
@@ -1005,11 +1338,7 @@
 
   /** Muestra solo las pestañas que el perfil puede usar (data-permiso="accion:NIVEL"). */
   function pintarMenu() {
-    Array.prototype.forEach.call(document.querySelectorAll('#menu button'), function (b) {
-      var req = (b.dataset.permiso || '').split(':');
-      b.classList.toggle('oculto', !!req[0] && !puedeP(req[0], req[1] || 'VER'));
-      b.onclick = function () { if (estado.listo) ir(b.dataset.vista); };
-    });
+    pintarBarra();
     pintarPie();
   }
 
@@ -1069,8 +1398,9 @@
     }
     function abrirInicio() {
       estado.listo = true;
-      history.replaceState({ p: 'existencias', n: 0 }, '');
-      mostrar({ p: 'existencias', n: 0 });
+      var ini = Object.assign({}, stInicio(), { n: 0 });
+      history.replaceState(ini, '');
+      mostrar(ini);
       // La primera vez que esta persona entra en este teléfono ve el aviso de privacidad.
       if (avisoPendiente() && !ventanaActual) mostrarAviso();
     }
@@ -1332,6 +1662,116 @@
     dibujar();
   }
 
+  /** Apartado naranja "Por resurtir" (en #exResurtir; #exTitulo se muestra si hay algo). */
+  function pintarSeccionResurtir(verResurtir, alCambiar) {
+    var caja = document.getElementById('exResurtir');
+    if (!caja) return;
+    var lista = porResurtir();
+    // v8: lo que falta para surtir pedidos anticipados va en el mismo apartado.
+    var faltan = estado.faltantesPedidos || [];
+    var titulo = document.getElementById('exTitulo');
+    if (titulo) titulo.classList.toggle('oculto', !lista.length && !faltan.length);
+    if (!lista.length && !faltan.length) { caja.innerHTML = ''; caja.className = ''; return; }
+    // Apartado propio en naranja, con contador: no se confunde con la lista de Existencias.
+    caja.className = 'resurtir-sec';
+    caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">' +
+      '<span>⚠ Por resurtir</span> <span class="contador">' + (lista.length + faltan.length) + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
+      (verResurtir ? '<div class="caja-desliza"><ul class="lista" id="exResLista">' + lista.map(function (x) {
+        return '<li><strong>' + esc(x.p.nombre) + '</strong> <span class="sub">' + esc(x.p.sku) + '</span><div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, x.p) + '</b></span><span>Mínimo: <b>' + cantidadTexto(x.min, x.p) + '</b></span></div></li>';
+      }).join('') + faltan.map(function (f) {
+        var p = productoPorId(f.producto_id);
+        return '<li><strong>' + esc(f.nombre) + '</strong> <span class="sub">para pedidos</span><div class="cant"><span>Faltan: <b>' + cantidadTexto(f.faltan, p) + '</b></span><span class="sub">' + esc(f.pedidos.join(', ')) + '</span></div></li>';
+      }).join('') + '</ul></div><p class="sub">Ya llegaron a su existencia mínima (sumando almacenes y camionetas)' + (faltan.length ? ', o faltan para surtir pedidos' : '') + '.</p>' : '');
+    document.getElementById('exResBtn').onclick = function () { alCambiar(!verResurtir); };
+  }
+
+
+  // ---------- Productos (v10: junta Existencias y Catálogo) ----------
+  //
+  // "Productos y precios": buscas un producto y ves su precio, dónde hay y cuánto queda; tocarlo abre su
+  // detalle (lotes de cada almacén) y, con permiso, "Editar producto". "Caducidades y lotes" es la lista
+  // por lote de siempre, con los filtros por caducidad.
+
+  function vistaProductos(st) {
+    st = st || {};
+    if (st.modo === 'lotes') return vistaExistencias(st);
+    return vistaCatalogo(st);
+  }
+
+  function cabeceraProductos(modo) {
+    return '<h2>Productos</h2><div class="tramos modos" role="group" aria-label="Cómo ver los productos">' +
+      '<button type="button" class="tramo' + (modo !== 'lotes' ? ' activo' : '') + '" data-modo="" aria-pressed="' + (modo !== 'lotes') + '">Productos y precios</button>' +
+      '<button type="button" class="tramo' + (modo === 'lotes' ? ' activo' : '') + '" data-modo="lotes" aria-pressed="' + (modo === 'lotes') + '">Caducidades y lotes</button></div>';
+  }
+
+  function conectarModos() {
+    Array.prototype.forEach.call(document.querySelectorAll('.modos button'), function (b) {
+      b.onclick = function () {
+        var st = Object.assign({}, history.state, { modo: b.dataset.modo, q: (document.querySelector('#exBus, #catBus') || {}).value || '' });
+        history.replaceState(st, '');
+        mostrar(st);
+      };
+    });
+  }
+
+  /** Existencias por producto: { producto_id: { total, ub: { ubicacion_id: piezas } } } (se arma una vez por descarga). */
+  function resumenPorProducto() {
+    if (!estado.ex) return null;
+    if (estado.ex.resumen) return estado.ex.resumen;
+    var r = {};
+    estado.ex.filas.forEach(function (e) {
+      var n = (Number(e.F) || 0) + (Number(e.NF) || 0);
+      if (!n) return;
+      var x = r[e.producto_id] || (r[e.producto_id] = { total: 0, ub: {} });
+      x.total += n;
+      x.ub[e.ubicacion_id] = (x.ub[e.ubicacion_id] || 0) + n;
+    });
+    estado.ex.resumen = r;
+    return r;
+  }
+
+  /** "Almacén general 40 · R1 12" (las ubicaciones en su orden). */
+  function textoDondeHay(x) {
+    if (!x) return '';
+    return estado.ubicaciones.filter(function (u) { return x.ub[u.id]; }).map(function (u) { return u.nombre + ' ' + x.ub[u.id]; }).join(' · ');
+  }
+
+  /** Detalle de un producto: precios, dónde hay y sus lotes (tocar un lote abre su historial); "Editar" con permiso. */
+  function detalleProducto(id) {
+    var p = productoPorId(id);
+    if (!p) return;
+    var editar = puedeP('productos', 'EDITAR');
+    var pc = Number(p.piezas_caja) || 1;
+    var min = (puedeP('minimos', 'VER') || puedeP('costos', 'VER')) && estado.minimos ? estado.minimos[p.id] : null;
+    var filas = estado.ex ? estado.ex.filas.filter(function (e) { return e.producto_id === id && ((Number(e.F) || 0) + (Number(e.NF) || 0)); }) : [];
+    var porUb = {};
+    filas.forEach(function (e) { (porUb[e.ubicacion_id] = porUb[e.ubicacion_id] || []).push(e); });
+    var total = filas.reduce(function (t, e) { return t + (Number(e.F) || 0) + (Number(e.NF) || 0); }, 0);
+    var dondeHtml = estado.ubicaciones.filter(function (u) { return porUb[u.id]; }).map(function (u) {
+      var ls = porUb[u.id].sort(function (a, b) { return (a.caducidad || '9999') < (b.caducidad || '9999') ? -1 : 1; });
+      var t = ls.reduce(function (s2, e) { return s2 + (Number(e.F) || 0) + (Number(e.NF) || 0); }, 0);
+      return '<h4 class="dp-ub">' + esc(u.nombre) + ': ' + cantidadTexto(t, p) + '</h4><ul class="lista">' + ls.map(function (e) {
+        return '<li class="clic" data-lote="' + esc(e.lote_id) + '"><div class="sub">Lote ' + esc(e.lote) + ' ' + etiquetaCaducidad(e.caducidad) + '</div>' +
+          '<div class="cant"><span>Facturado: <b>' + cantidadTexto(e.F, p) + '</b></span><span>No facturado: <b>' + cantidadTexto(e.NF, p) + '</b></span></div></li>';
+      }).join('') + '</ul>';
+    }).join('');
+    var cuerpo = ventana({
+      titulo: p.nombre,
+      html: '<div class="sub">' + esc([p.sku, p.presentacion, p.categoria, pc > 1 ? pc + ' piezas por caja' : ''].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div>' +
+        '<div class="cant dp-precios"><span>Precio pieza: <b>' + esc(dinero(p.precio_general)) + '</b></span>' + (pc > 1 && Number(p.precio_caja_general) ? '<span>Precio caja: <b>' + esc(dinero(p.precio_caja_general)) + '</b></span>' : '') + '</div>' +
+        (min && (Number(min[0]) || Number(min[1])) ? '<div class="sub">Mínimo: ' + esc(dinero(min[0])) + ' pieza' + (pc > 1 && Number(min[1]) ? ' · ' + esc(dinero(min[1])) + ' caja' : '') + '</div>' : '') +
+        (p.codigo_barras || p.codigo_caja ? '<div class="sub">Código: ' + esc([p.codigo_barras ? 'pieza ' + p.codigo_barras : '', p.codigo_caja ? 'caja ' + p.codigo_caja : ''].filter(Boolean).join(' · ')) + '</div>' : '') +
+        '<h3>Dónde hay: ' + (total ? cantidadTexto(total, p) : '0') + '</h3>' +
+        (estado.ex ? (dondeHtml || '<p class="sub">No hay existencias de este producto.</p>') + (Date.now() - estado.ex.t > 2 * 60000 ? '<p class="sub">Existencias de ' + esc(haceCuanto(estado.ex.t)) + '.</p>' : '') : '<p class="sub">Cargando existencias…</p>') +
+        '<div class="fila botones"><button type="button" class="btn sec" id="dpCerrar">Cerrar</button>' + (editar ? '<button type="button" class="btn" id="dpEditar">Editar producto</button>' : '') + '</div>'
+    });
+    document.getElementById('dpCerrar').onclick = function () { cerrarVentana(); };
+    if (editar) document.getElementById('dpEditar').onclick = function () { cerrarVentana(false, function () { formProducto(id); }); };
+    Array.prototype.forEach.call(cuerpo.querySelectorAll('li[data-lote]'), function (li) {
+      li.onclick = function () { cerrarVentana(false, function () { abrir({ p: 'historial', lote: li.dataset.lote }); }); };
+    });
+  }
+
   function vistaExistencias(st) {
     st = st || {};
     var gen = estado.gen;
@@ -1339,7 +1779,7 @@
     var conResurtir = !!estado.usuario && rolEf() !== 'VENDEDOR';
     var verResurtir = !!st.resurtir;
     $vista.innerHTML =
-      '<h2>Existencias</h2><div id="exEstado" class="sub estado-datos" role="status"></div><div id="exPend"></div><div class="panel">' +
+      cabeceraProductos('lotes') + '<div id="exEstado" class="sub estado-datos" role="status"></div><div id="exPend"></div><div class="panel">' +
       buscador('exBus', 'exEsc', st.q) +
       '<label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select>' +
       '<div id="exTramos" class="tramos" role="group" aria-label="Filtrar por caducidad"></div></div>' +
@@ -1360,25 +1800,7 @@
     }
 
     function pintarResurtir() {
-      var caja = document.getElementById('exResurtir');
-      if (!caja) return;
-      var lista = porResurtir();
-      // v8: lo que falta para surtir pedidos anticipados va en el mismo apartado.
-      var faltan = estado.faltantesPedidos || [];
-      var titulo = document.getElementById('exTitulo');
-      if (titulo) titulo.classList.toggle('oculto', !lista.length && !faltan.length);
-      if (!lista.length && !faltan.length) { caja.innerHTML = ''; caja.className = ''; return; }
-      // Apartado propio en naranja, con contador: no se confunde con la lista de Existencias.
-      caja.className = 'resurtir-sec';
-      caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">' +
-        '<span>⚠ Por resurtir</span> <span class="contador">' + (lista.length + faltan.length) + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
-        (verResurtir ? '<div class="caja-desliza"><ul class="lista" id="exResLista">' + lista.map(function (x) {
-          return '<li><strong>' + esc(x.p.nombre) + '</strong> <span class="sub">' + esc(x.p.sku) + '</span><div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, x.p) + '</b></span><span>Mínimo: <b>' + cantidadTexto(x.min, x.p) + '</b></span></div></li>';
-        }).join('') + faltan.map(function (f) {
-          var p = productoPorId(f.producto_id);
-          return '<li><strong>' + esc(f.nombre) + '</strong> <span class="sub">para pedidos</span><div class="cant"><span>Faltan: <b>' + cantidadTexto(f.faltan, p) + '</b></span><span class="sub">' + esc(f.pedidos.join(', ')) + '</span></div></li>';
-        }).join('') + '</ul></div><p class="sub">Ya llegaron a su existencia mínima (sumando almacenes y camionetas)' + (faltan.length ? ', o faltan para surtir pedidos' : '') + '.</p>' : '');
-      document.getElementById('exResBtn').onclick = function () { verResurtir = !verResurtir; recordar({ resurtir: verResurtir }); pintarResurtir(); };
+      pintarSeccionResurtir(verResurtir, function (v) { verResurtir = v; recordar({ resurtir: v }); pintarResurtir(); });
     }
 
     function pintar() {
@@ -1434,6 +1856,7 @@
       });
     }
 
+    conectarModos();
     estado.repintar = pintar;
     document.getElementById('exUb').onchange = function () { recordar({ ub: this.value }); pintar(); };
     document.getElementById('exBus').oninput = function () { recordar({ q: this.value }); pintar(); };
@@ -1488,7 +1911,7 @@
     $vista.innerHTML = '<h2>Historial del lote</h2><button class="btn sec" id="volver" type="button">Volver</button>' +
       (info ? '<div class="panel"><strong>' + esc(p ? p.nombre : 'Producto') + '</strong> <span class="sub">' + esc(p ? p.sku : '') + '</span><div class="sub">Lote ' + esc(info.lote) + ' ' + etiquetaCaducidad(info.caducidad) + '</div></div>' : '') +
       '<ul id="hist" class="lista"><li>Cargando…</li></ul><div id="histMas"></div>';
-    document.getElementById('volver').onclick = function () { regresar('existencias'); };
+    document.getElementById('volver').onclick = function () { regresar('productos'); };
     function pintar(r) {
       listaPorBloques(document.getElementById('hist'), document.getElementById('histMas'), r, tarjetaMovimiento, 'Sin movimientos.');
     }
@@ -1575,8 +1998,11 @@
     var soloActualizados = !!st.actualizados;
     // Código escaneado que no es de ningún producto: "Agregar producto" lo pone solo.
     var codigoNuevo = '';
-    $vista.innerHTML = '<h2>Catálogo</h2>' +
+    var conResurtir = !!estado.usuario && rolEf() !== 'VENDEDOR';
+    var verResurtir = !!st.resurtir;
+    $vista.innerHTML = cabeceraProductos('') + '<div id="exEstado" class="sub estado-datos" role="status"></div>' +
       '<div class="panel">' + buscador('catBus', 'catEsc', st.q) + '<div id="catChips" class="chips"></div><div id="catNuevoCod"></div></div>' +
+      (conResurtir ? '<section id="exResurtir" aria-label="Por resurtir"></section>' : '') +
       (editar ? '<button class="btn" id="nuevoP" type="button">Agregar producto</button>' : '') +
       '<ul id="catLista" class="lista"></ul><div id="catMas"></div>';
     function pintarChips() {
@@ -1602,21 +2028,34 @@
       pintarNuevoCodigo();
       var lista = buscarProductos(document.getElementById('catBus').value);
       if (soloActualizados) lista = lista.filter(precioReciente);
+      if (!editar) lista = lista.filter(function (p) { return p.activo === 'SI'; });
+      if (conResurtir) pintarSeccionResurtir(verResurtir, function (v) { verResurtir = v; recordar({ resurtir: v }); pintar(); });
+      var est = document.getElementById('exEstado');
+      if (est) est.textContent = estado.ex ? (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal ? 'Existencias de ' + haceCuanto(estado.ex.t) : '') : 'Cargando existencias…';
+      var res = resumenPorProducto();
       listaPorBloques(document.getElementById('catLista'), document.getElementById('catMas'), lista, function (p) {
         var pc = Number(p.piezas_caja) || 1;
         var min = verMinimos && estado.minimos ? estado.minimos[p.id] : null;
-        return '<li' + (editar ? ' class="clic" data-id="' + esc(p.id) + '"' : '') + '><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
+        var x = res ? res[p.id] : null;
+        var hay = !res ? '' : (x ? '<div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, p) + '</b></span>' + (editar ? '<button type="button" class="btn-chico" data-lotes="' + esc(p.id) + '">Ver lotes</button>' : '') + '</div>' +
+          '<div class="sub donde">' + esc(textoDondeHay(x)) + '</div>' : '<div class="sub">Sin existencias</div>');
+        return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
           (precioReciente(p) ? '<span class="marca-precio" title="El precio cambió ' + esc(fechaHora(p.precio_actualizado)) + '">Precio actualizado</span>' : '') +
           '<div class="sub">' + esc([p.presentacion, p.categoria, pc > 1 ? pc + ' piezas por caja' : ''].filter(Boolean).join(' · ')) + (p.activo === 'SI' ? '' : ' · <b>Inactivo</b>') + '</div>' +
           (Number(p.precio_general) || Number(p.precio_caja_general) ? '<div class="sub">Precio: ' + esc(dinero(p.precio_general)) + ' pieza' + (pc > 1 && Number(p.precio_caja_general) ? ' · ' + esc(dinero(p.precio_caja_general)) + ' caja' : '') + '</div>' : '') +
-          (min && (Number(min[0]) || Number(min[1])) ? '<div class="sub">Mínimo: ' + esc(dinero(min[0])) + ' pieza' + (pc > 1 && Number(min[1]) ? ' · ' + esc(dinero(min[1])) + ' caja' : '') + '</div>' : '') + '</li>';
+          (min && (Number(min[0]) || Number(min[1])) ? '<div class="sub">Mínimo: ' + esc(dinero(min[0])) + ' pieza' + (pc > 1 && Number(min[1]) ? ' · ' + esc(dinero(min[1])) + ' caja' : '') + '</div>' : '') + hay + '</li>';
       }, soloActualizados ? 'Ningún producto con precio actualizado en esa búsqueda.' : 'No hay productos con esa búsqueda.', function () {
         Array.prototype.forEach.call(document.querySelectorAll('#catLista li[data-id]'), function (li) {
-          if (!li.onclick) li.onclick = function () { formProducto(li.dataset.id); };
+          // Quien edita el catálogo: tocar abre el formulario ("Ver lotes" abre el detalle). Los demás ven el detalle.
+          if (!li.onclick) li.onclick = function (ev) {
+            if (ev && ev.target && ev.target.dataset && ev.target.dataset.lotes) return detalleProducto(ev.target.dataset.lotes);
+            if (editar) formProducto(li.dataset.id); else detalleProducto(li.dataset.id);
+          };
         });
       });
     }
     estado.repintar = pintar;
+    conectarModos();
     if (editar) document.getElementById('nuevoP').onclick = nuevoProducto;
     document.getElementById('catBus').oninput = function () {
       if (codigoNuevo && this.value.trim() !== codigoNuevo) codigoNuevo = '';
@@ -1647,6 +2086,13 @@
       if (g && g.data && !estado.minimos) { estado.minimos = g.data.minimos || {}; pintar(); }
       cargarMinimos().then(function () { if (vigente(gen)) pintar(); });
     }
+    // v10: dónde hay y cuánto queda (lo guardado se ve al instante y luego se actualiza).
+    if (existenciasGuardadas()) pintar();
+    cargarExistencias(false).then(function () { if (vigente(gen)) pintar(); }).catch(function (e) { if (vigente(gen) && !estado.ex) avisarError(e); });
+    if (conResurtir && puedeP('pedidos', 'VER')) {
+      llamar('listarPedidos', {}).then(function (r) { estado.faltantesPedidos = (r && r.faltantes) || []; if (vigente(gen)) pintar(); }).catch(function () {});
+    }
+    enviarPendientes();
   }
 
   /** Revisa los precios mientras se escriben (el servidor vuelve a revisar al guardar). */
@@ -2149,13 +2595,135 @@
     Array.prototype.forEach.call(form.querySelectorAll('.cantidades input'), function (el) { el.value = 0; });
   }
 
+  // ---------- Almacenes (v10: antes "Mover") ----------
+  //
+  // Lista de almacenes y camionetas. Al entrar a uno: Mover productos, Entradas y Conteo (según el perfil),
+  // lo que hay ahí y, para el administrador, editar sus datos. Agregar almacén o camioneta también va aquí.
+
+  function vistaAlmacenes(st) {
+    var gen = estado.gen;
+    var editarUb = puedeP('almacenes', 'EDITAR');
+    $vista.innerHTML = '<h2>Almacenes</h2><div id="exEstado" class="sub estado-datos" role="status"></div><div id="almPend"></div>' +
+      '<ul id="almLista" class="lista almacenes"></ul>' +
+      (editarUb ? '<button class="btn sec" type="button" id="almNuevo">Agregar almacén o camioneta</button>' : '');
+    function pintar() {
+      if (!vigente(gen)) return;
+      pintarPendientes(document.getElementById('almPend'));
+      var cuenta = {};
+      if (estado.ex) estado.ex.filas.forEach(function (e) {
+        var n = (Number(e.F) || 0) + (Number(e.NF) || 0);
+        if (!n) return;
+        var c = cuenta[e.ubicacion_id] || (cuenta[e.ubicacion_id] = { piezas: 0, prods: {} });
+        c.piezas += n; c.prods[e.producto_id] = 1;
+      });
+      var est = document.getElementById('exEstado');
+      if (est) est.textContent = estado.ex && (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal) ? 'Existencias de ' + haceCuanto(estado.ex.t) : '';
+      var lista = estado.ubicaciones.filter(function (u) { return u.activo === 'SI' || editarUb; });
+      document.getElementById('almLista').innerHTML = lista.length ? lista.map(function (u) {
+        var c = cuenta[u.id];
+        var vehiculo = [u.modelo, u.placas ? 'placas ' + u.placas : ''].filter(Boolean).join(' · ');
+        return '<li class="clic" data-id="' + esc(u.id) + '"><strong>' + esc(u.nombre) + '</strong> <span class="etq">' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</span>' +
+          (u.activo === 'SI' ? '' : ' <span class="etq">Inactivo</span>') + (vehiculo ? '<div class="sub">' + esc(vehiculo) + '</div>' : '') +
+          (u.responsable ? '<div class="sub">Responsable: ' + esc(u.responsable) + '</div>' : '') +
+          (estado.ex ? '<div class="sub">' + (c ? Object.keys(c.prods).length + ' productos · ' + c.piezas + ' piezas' : 'Sin existencias') + '</div>' : '') + '</li>';
+      }).join('') : '<li>No tienes almacenes asignados.</li>';
+      Array.prototype.forEach.call(document.querySelectorAll('#almLista li[data-id]'), function (li) {
+        li.onclick = function () { abrir({ p: 'almacen', id: li.dataset.id }); };
+      });
+    }
+    estado.repintar = pintar;
+    if (editarUb) document.getElementById('almNuevo').onclick = function () { formUbicacion('', function () { if (vigente(gen)) pintar(); }); };
+    existenciasGuardadas();
+    pintar();
+    cargarExistencias(false).then(function () { if (vigente(gen)) pintar(); }).catch(function (e) { if (vigente(gen) && !estado.ex) avisarError(e); });
+    enviarPendientes();
+  }
+
+  /** Un almacén o camioneta: Mover productos, Entradas, Conteo y lo que hay ahí. */
+  function vistaAlmacen(st) {
+    var gen = estado.gen;
+    var u = estado.ubicaciones.filter(function (x) { return x.id === st.id; })[0];
+    if (!u) { $vista.innerHTML = '<div class="panel"><p>Ese almacén ya no está en tu lista.</p><button class="btn sec" type="button" id="volver">Volver</button></div>'; document.getElementById('volver').onclick = function () { regresar('almacenes'); }; return; }
+    var acciones = [
+      { id: 'mover', texto: 'Mover productos', ayuda: 'De este almacén a otro o a una camioneta', ver: puedeP('mover', 'EDITAR') },
+      { id: 'entradas', texto: 'Entradas', ayuda: 'Mercancía que llega (factura XML o a mano)', ver: puedeP('entradas', 'EDITAR') },
+      { id: 'conteo', texto: 'Conteo', ayuda: 'Lo que hay físicamente de un lote', ver: puedeP('contar', 'EDITAR') }
+    ].filter(function (a) { return a.ver; });
+    var vehiculo = [u.modelo, u.placas ? 'placas ' + u.placas : ''].filter(Boolean).join(' · ');
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Almacenes</button>' +
+      '<h2>' + esc(u.nombre) + '</h2><div class="sub">' + esc([NOMBRE_TIPO[u.tipo] || u.tipo, vehiculo, u.responsable ? 'Responsable: ' + u.responsable : ''].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="alm-acciones">' + acciones.map(function (a) {
+        return '<button type="button" class="alm-accion" data-accion="' + a.id + '"><strong>' + esc(a.texto) + '</strong><span class="sub">' + esc(a.ayuda) + '</span></button>';
+      }).join('') + '</div>' +
+      (puedeP('almacenes', 'EDITAR') ? '<button type="button" class="btn sec" id="almEditar">Editar datos de este almacén</button>' : '') +
+      '<h3>Lo que hay aquí</h3><div class="panel">' + buscador('almBus', 'almEsc', st.q || '', 'Buscar en este almacén') + '</div>' +
+      '<ul id="almProd" class="lista"><li>Cargando…</li></ul><div id="almMas"></div>';
+    document.getElementById('volver').onclick = function () { regresar('almacenes'); };
+    Array.prototype.forEach.call(document.querySelectorAll('.alm-accion'), function (b) {
+      b.onclick = function () { abrir({ p: b.dataset.accion, ub: u.id }); };
+    });
+    var be = document.getElementById('almEditar');
+    if (be) be.onclick = function () { formUbicacion(u.id, function () { if (vigente(gen)) mostrar(history.state); }); };
+    function pintar() {
+      if (!vigente(gen) || !estado.ex) return;
+      var q = document.getElementById('almBus').value.trim();
+      var porProd = {};
+      estado.ex.filas.forEach(function (e) {
+        if (e.ubicacion_id !== u.id) return;
+        var n = (Number(e.F) || 0) + (Number(e.NF) || 0);
+        if (!n) return;
+        var x = porProd[e.producto_id] || (porProd[e.producto_id] = { F: 0, NF: 0 });
+        x.F += Number(e.F) || 0; x.NF += Number(e.NF) || 0;
+      });
+      var prods = (q ? buscarProductos(q) : estado.productos).filter(function (p) { return porProd[p.id]; });
+      listaPorBloques(document.getElementById('almProd'), document.getElementById('almMas'), prods, function (p) {
+        var x = porProd[p.id];
+        return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' +
+          '<div class="cant"><span>Facturado: <b>' + cantidadTexto(x.F, p) + '</b></span><span>No facturado: <b>' + cantidadTexto(x.NF, p) + '</b></span></div></li>';
+      }, q ? 'Nada con esa búsqueda en este almacén.' : 'No hay existencias aquí.', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('#almProd li[data-id]'), function (li) {
+          if (!li.onclick) li.onclick = function () { detalleProducto(li.dataset.id); };
+        });
+      });
+    }
+    estado.repintar = pintar;
+    document.getElementById('almBus').oninput = function () { recordar({ q: this.value }); pintar(); };
+    conEscaner('almEsc', function (codigo) {
+      if (!vigente(gen)) return;
+      var p = productoPorCodigo(codigo);
+      var caja = document.getElementById('almBus');
+      caja.value = p ? String(p.codigo_barras || p.codigo_caja || p.sku) : codigoParaGuardar(codigo);
+      recordar({ q: caja.value });
+      pintar();
+      if (!p) avisar('Ningún producto tiene el código ' + codigo + '.', true);
+    });
+    existenciasGuardadas();
+    pintar();
+    cargarExistencias(false).then(function () { if (vigente(gen)) pintar(); }).catch(function (e) {
+      if (!vigente(gen)) return;
+      if (!estado.ex) document.getElementById('almProd').innerHTML = '<li>' + esc(errorTexto(e)) + '</li>';
+    });
+  }
+
+  /** Encabezado de Mover, Entradas o Conteo cuando se abren desde un almacén. */
+  function desdeAlmacen(st) {
+    if (!st || !st.ub || nivel() < 2) return '';
+    return '<button class="btn-chico volver-chico" id="volverAlm" type="button">← ' + esc(nombreUbicacion(st.ub)) + '</button>';
+  }
+  function conectarDesdeAlmacen() {
+    var b = document.getElementById('volverAlm');
+    if (b) b.onclick = function () { history.back(); };
+  }
+
   // ---------- mover (entre almacenes, a camionetas y devoluciones) ----------
 
-  function vistaMover() {
+  function vistaMover(st) {
+    st = st || {};
     var gen = estado.gen;
     var general = estado.ubicaciones.filter(function (u) { return u.tipo === 'GENERAL'; })[0];
-    $vista.innerHTML = '<h2>Mover producto</h2><form id="fMov" class="panel">' +
-      '<div class="fila"><div><label for="movOrigen">De</label><select id="movOrigen" name="origen_id" required>' + opcionesUbicaciones(general ? general.id : '') + '</select></div>' +
+    var origen0 = st.ub && estado.ubicaciones.some(function (u) { return u.id === st.ub; }) ? st.ub : (general ? general.id : '');
+    $vista.innerHTML = desdeAlmacen(st) + '<h2>Mover productos</h2><form id="fMov" class="panel">' +
+      '<div class="fila"><div><label for="movOrigen">De</label><select id="movOrigen" name="origen_id" required>' + opcionesUbicaciones(origen0) + '</select></div>' +
       '<div><label for="movDestino">A</label><select id="movDestino" name="destino_id" required>' + opcionesUbicaciones('') + '</select></div></div>' +
       '<label for="movBus">Producto</label>' + buscador('movBus', 'movEsc', '') +
       '<select name="producto_id" id="movProd" required aria-label="Producto">' + opcionesProductos('') + '</select>' +
@@ -2165,6 +2733,7 @@
       '<div id="movDisp" class="sub"></div>' +
       '<button class="btn" type="submit">Mover</button></form><div id="movRes"></div>';
     var f = document.getElementById('fMov');
+    conectarDesdeAlmacen();
 
     function cargarLotes() {
       if (!vigente(gen)) return;
@@ -2232,12 +2801,13 @@
 
   // ---------- conteo físico ----------
 
-  function vistaConteo() {
+  function vistaConteo(st) {
+    st = st || {};
     var gen = estado.gen;
     var registrar = puedeP('registrar_conteo', 'EDITAR');
-    $vista.innerHTML = '<h2>Conteo físico</h2><p class="sub">Escribe lo que hay físicamente de un lote en una ubicación. El sistema guarda la diferencia como movimiento.</p>' +
+    $vista.innerHTML = desdeAlmacen(st) + '<h2>Conteo físico</h2><p class="sub">Escribe lo que hay físicamente de un lote en una ubicación. El sistema guarda la diferencia como movimiento.</p>' +
       '<form id="fCon" class="panel">' +
-      '<label>Ubicación</label><select name="ubicacion_id" required>' + opcionesUbicaciones('') + '</select>' +
+      '<label>Ubicación</label><select name="ubicacion_id" required>' + opcionesUbicaciones(st.ub || '') + '</select>' +
       '<label for="conBus">Producto</label>' + buscador('conBus', 'conEsc', '') +
       '<select name="producto_id" id="conProd" required aria-label="Producto">' + opcionesProductos('') + '</select>' +
       '<div id="conNuevo"></div>' +
@@ -2247,6 +2817,7 @@
       '<label>Nota (opcional)</label><input name="nota" maxlength="200">' +
       '<button class="btn" type="submit">Guardar conteo</button></form>';
     var f = document.getElementById('fCon');
+    conectarDesdeAlmacen();
     function alElegir() { if (vigente(gen)) { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); document.getElementById('conNuevo').innerHTML = ''; } }
     document.getElementById('conProd').onchange = alElegir;
     f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); };
@@ -2458,13 +3029,16 @@
     return Math.round((l.porCaja && pc > 1 ? l.valor / pc : l.valor) * 10000) / 10000;
   }
 
-  function vistaEntradas() {
+  function vistaEntradas(st) {
+    st = st || {};
     var gen = estado.gen;
     if (!entrada) entrada = entradaNueva();
+    // Desde un almacén, la entrada va a ese almacén.
+    if (st.ub && estado.ubicaciones.some(function (u) { return u.id === st.ub; })) entrada.ubicacion_id = st.ub;
     var verCostos = puedeP('costos', 'VER');
     var altaProductos = puedeP('productos', 'EDITAR');
     var clases = [{ valor: 'F', texto: 'Facturado' }, { valor: 'NF', texto: 'No facturado' }];
-    $vista.innerHTML = '<h2>Entradas</h2>' +
+    $vista.innerHTML = desdeAlmacen(st) + '<h2>Entradas</h2>' +
       '<div class="panel"><label for="enXml">Factura XML (CFDI)</label>' +
       '<input id="enXml" type="file" accept=".xml,text/xml,application/xml">' +
       '<p class="sub">Elige el archivo .xml que mandó el proveedor. PDF o foto de la factura todavía no; esos se capturan a mano abajo.</p>' +
@@ -2479,6 +3053,7 @@
       '<div class="fila botones"><button class="btn sec" type="button" id="enLimpiar">Empezar de nuevo</button><button class="btn" type="button" id="enGuardar">Guardar entrada</button></div>' +
       '<div id="enRes"></div></div>' +
       '<h3>Últimas entradas</h3><ul id="enUltimas" class="lista caja-desliza"><li>Cargando…</li></ul>';
+    conectarDesdeAlmacen();
 
     function pintarFactura() {
       var caja = document.getElementById('enFactura');
@@ -2702,7 +3277,7 @@
     conEscaner('enEsc', function (codigo) {
       if (!vigente(gen)) return;
       resolverCodigo(codigo, sumarEscaneo);
-    });
+    }, { limpiar: true });
 
     document.getElementById('enUb').onchange = function () { entrada.ubicacion_id = this.value; };
     document.getElementById('enClase').onchange = function () { entrada.clase = this.value; };
@@ -2985,6 +3560,81 @@
     cargar();
   }
 
+  // ---------- alta y edición de almacenes y camionetas (v10: en Almacenes; antes en Ajustes) ----------
+
+  var vendedores = null;
+  function conVendedores(listo) {
+    if (vendedores) return listo();
+    llamar('vendedores').then(function (r) { vendedores = r; listo(); }, function () { vendedores = []; listo(); });
+  }
+  var CAMPOS_UB = [
+    { k: 'nombre', texto: 'Nombre' }, { k: 'modelo', texto: 'Modelo' }, { k: 'placas', texto: 'Placas' },
+    { k: 'responsable_id', texto: 'Responsable', ver: function (v) { var x = (vendedores || []).filter(function (y) { return y.id === v; })[0]; return x ? x.nombre : (v ? 'Otro' : 'Sin asignar'); } },
+    { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
+  ];
+  /** Alta o edición de un almacén en una ventana: nombre, vendedor responsable (camionetas) y activo. */
+  function formUbicacion(id, alGuardar) {
+    var u = estado.ubicaciones.filter(function (x) { return x.id === id; })[0] || { tipo: 'CAMIONETA', nombre: '', responsable_id: '', activo: 'SI' };
+    conVendedores(function () {
+      var tipos = [{ valor: 'CAMIONETA', texto: 'Camioneta' }, { valor: 'FIJO', texto: 'Almacén fijo' }];
+      var puedeDesactivar = puedeP('borrar', 'EDITAR') && u.tipo !== 'GENERAL';
+      var br;
+      var cuerpo = ventana({
+        titulo: id ? 'Editar ' + u.nombre : 'Nuevo almacén o camioneta',
+        html: '<form id="fUb"><div class="borrador-aviso"></div><div id="ubConflicto"></div>' +
+          '<input type="hidden" name="id" value="' + esc(u.id || '') + '">' +
+          (id ? '<input type="hidden" name="tipo" value="' + esc(u.tipo) + '"><p class="sub">Tipo: ' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</p>'
+            : '<label for="ubTipo">Tipo</label><select id="ubTipo" name="tipo">' + opciones(tipos, 'CAMIONETA') + '</select>') +
+          '<label for="ubNombre">Nombre</label><input id="ubNombre" name="nombre" required maxlength="60" value="' + esc(u.nombre) + '" placeholder="Ej. Camioneta 3 o Bodega norte">' +
+          // v7: placas y modelo aparte del nombre corto (solo camionetas).
+          '<div id="ubVehiculo" class="fila"><div><label for="ubModelo">Modelo</label><input id="ubModelo" name="modelo" maxlength="60" value="' + esc(u.modelo || '') + '" placeholder="Ej.: Nissan NP300 2020"></div>' +
+          '<div><label for="ubPlacas">Placas</label><input id="ubPlacas" name="placas" maxlength="15" autocapitalize="characters" value="' + esc(u.placas || '') + '" placeholder="Ej.: JAL-123-A"></div></div>' +
+          '<div id="ubRespCaja"><label for="ubResp">Vendedor responsable</label><select id="ubResp" name="responsable_id"><option value="">Sin asignar</option>' +
+          opciones(vendedores.map(function (v) { return { valor: v.id, texto: v.nombre }; }), u.responsable_id) + '</select></div>' +
+          (id && (puedeDesactivar || u.activo !== 'SI') ? '<label for="ubActivo">Activo</label><select id="ubActivo" name="activo"' + (puedeDesactivar ? '' : ' disabled') + '>' +
+            opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No (desactivar)' }], u.activo) + '</select><p class="sub">Solo se desactiva si ya no tiene existencias.</p>' : '') +
+          '<div class="fila botones"><button class="btn sec" type="button" id="ubCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
+        hayCambios: function () { return br.hayCambios(); },
+        alDescartar: function () { br.borrar(); }
+      });
+      var f = cuerpo.querySelector('#fUb');
+      br = conBorrador(f, 'ubicacion', id, id ? u : null, CAMPOS_UB, ['id', 'tipo'],
+        function () { return cargarBase().then(function () { return estado.ubicaciones.filter(function (x) { return x.id === id; })[0]; }); });
+      function tipoActual() { return id ? u.tipo : document.getElementById('ubTipo').value; }
+      function mostrarResp() {
+        document.getElementById('ubRespCaja').classList.toggle('oculto', tipoActual() !== 'CAMIONETA');
+        document.getElementById('ubVehiculo').classList.toggle('oculto', tipoActual() !== 'CAMIONETA');
+      }
+      if (!id) document.getElementById('ubTipo').onchange = mostrarResp;
+      mostrarResp();
+      document.getElementById('ubCancelar').onclick = function () { pedirCerrar(false); };
+      function enviar(forzar) {
+        var d = formulario('fUb');
+        if (d.tipo !== 'CAMIONETA') { d.responsable_id = ''; delete d.placas; delete d.modelo; }
+        if (!d.id) delete d.id;
+        else d.base_actualizado = br.base;
+        if (forzar) d.forzar = true;
+        var b = f.querySelector('button[type=submit]'); enviando(b, true);
+        llamar('guardarUbicacion', d).then(function () { br.borrar(); avisar(id ? 'Almacén guardado.' : 'Almacén agregado.'); return cargarBase(); })
+          .then(function () { cerrarVentana(false, alGuardar); })
+          .catch(function (e) {
+            enviando(b, false);
+            if (e && e.codigo === 'CONFLICTO' && f.isConnected) {
+              mostrarConflicto(document.getElementById('ubConflicto'), errorTexto(e), valoresForm(f), e.actual || {}, CAMPOS_UB, function (opcion) {
+                if (opcion === 'mio') return enviar(true);
+                ponerValores(f, aValoresForm(e.actual || {}, CAMPOS_UB));
+                br.base = (e.actual && e.actual.actualizado) || br.base;
+                br.borrar();
+              });
+              return;
+            }
+            avisarError(e);
+          });
+      }
+      f.onsubmit = function (ev) { ev.preventDefault(); enviar(false); };
+    });
+  }
+
   function vistaAjustes() {
     var gen = estado.gen;
     var admin = puede('ADMIN');
@@ -2996,8 +3646,13 @@
       '<div class="panel" id="ajVerPanel">' + htmlVersion('') + '</div>' +
       '<div class="panel"><h3>Aviso de privacidad</h3><p class="sub">Qué datos guarda la app, para qué se usan y cómo se cuidan.</p>' +
         '<button class="btn sec" type="button" id="avisoLeer">Leer aviso de privacidad</button>' +
-        (admin ? '<p class="sub">Datos de la empresa que completan el aviso (los ven todos los usuarios). Te recomiendo que un abogado revise el texto antes de usarlo con clientes.</p>' +
+        (admin ? '<p class="sub">Datos de la empresa que completan el aviso (los ven todos los usuarios) y salen arriba en el estado de cuenta. Te recomiendo que un abogado revise el texto antes de usarlo con clientes.</p>' +
           '<div id="avisoDatos"></div>' : '') + '</div>' +
+      (admin ? '<div class="panel"><h3>Logo de la empresa</h3><p class="sub">Sale arriba en el estado de cuenta en PDF. Usa una imagen JPG o PNG; la app la reduce sola.</p>' +
+        '<div id="logoCaja"></div><input id="logoArchivo" type="file" accept="image/png,image/jpeg">' +
+        '<div class="fila botones"><button class="btn sec" type="button" id="logoQuitar">Quitar logo</button><button class="btn" type="button" id="logoGuardar" disabled>Guardar logo</button></div></div>' +
+        '<div class="panel"><h3>Botones de cada perfil</h3><p class="sub">Los 4 botones de abajo con los que arranca cada perfil. El primero es donde abre la app. Cada persona puede cambiar los suyos en "Más".</p>' +
+        '<ul class="lista" id="barrasLista"></ul></div>' : '') +
       (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3><p class="sub">Prueba la app como la ve otro perfil: mismos permisos y mismas pantallas. Arriba verás una franja para volver a Admin. Lo que guardes queda a tu nombre, con la marca del perfil.</p>' +
         '<label for="vcRol">Perfil</label><select id="vcRol"><option value="">Elige</option><option value="VENDEDOR">Vendedor</option><option value="ALMACEN">Almacén</option><option value="ADMINISTRATIVO">Administrativo</option></select>' +
         '<div id="vcVendedorCaja" class="oculto"><label for="vcVendedor">¿Qué vendedor? (para ver su camioneta)</label><select id="vcVendedor"><option value="">Sin camioneta</option></select></div>' +
@@ -3007,8 +3662,7 @@
         '<button class="btn" type="submit">Guardar margen</button></form></div>' +
         '<div class="panel"><h3>Categorías</h3><p class="sub">Cada categoría tiene una abreviatura de 3 letras que arma la clave de sus productos: JEA-ABR-0001. Toca una para cambiarla. Las claves que ya existen no cambian.</p>' +
         '<ul class="lista caja-desliza" id="catgLista"></ul><button class="btn sec" type="button" id="catgNueva">Agregar categoría</button></div>' : '') +
-      (verUb ? '<div class="panel"><h3>Almacenes</h3>' + (editarUb ? '<p class="sub">Toca uno para cambiarlo.</p>' : '') + '<ul class="lista" id="ubLista"></ul>' +
-        (editarUb ? '<button class="btn sec" type="button" id="ubNuevo">Agregar almacén o camioneta</button>' : '') + '</div>' : '') +
+
       (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona. Toca una casilla para cambiar solo ese perfil en esa acción.</p>' +
         '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista caja-desliza" id="permCambios"></ul></div>' : '') +
       (verUs ? '<div class="panel"><h3>Usuarios</h3><ul class="lista" id="usLista"><li>Cargando…</li></ul>' +
@@ -3034,16 +3688,19 @@
       var caja = document.getElementById('avisoDatos');
       if (!caja) return;
       var a = estado.avisoPriv || {};
-      var hayDatos = !!(a.responsable || a.domicilio || a.contacto);
+      var hayDatos = !!(a.responsable || a.domicilio || a.contacto || a.rfc || a.telefono);
       if (hayDatos && !editando) {
         caja.innerHTML = '<div class="datos-guardados" id="avisoGuardados"><div><b>Razón social:</b> ' + esc(a.responsable || '—') + '</div>' +
-          '<div><b>Domicilio:</b> ' + esc(a.domicilio || '—') + '</div><div><b>Contacto:</b> ' + esc(a.contacto || '—') + '</div></div>' +
+          '<div><b>RFC:</b> ' + esc(a.rfc || '—') + '</div>' +
+          '<div><b>Domicilio:</b> ' + esc(a.domicilio || '—') + '</div><div><b>Teléfono:</b> ' + esc(a.telefono || '—') + '</div><div><b>Contacto:</b> ' + esc(a.contacto || '—') + '</div></div>' +
           '<button class="btn sec" type="button" id="avisoEditar">Editar datos</button>';
         document.getElementById('avisoEditar').onclick = function () { pintarAvisoDatos(true); };
         return;
       }
       caja.innerHTML = '<form id="fAviso"><label for="avResp">Razón social</label><input id="avResp" name="responsable" maxlength="150" value="' + esc(a.responsable || '') + '">' +
+        '<label for="avRfc">RFC de la empresa (opcional)</label><input id="avRfc" name="rfc" maxlength="13" autocapitalize="characters" value="' + esc(a.rfc || '') + '">' +
         '<label for="avDom">Domicilio</label><input id="avDom" name="domicilio" maxlength="250" value="' + esc(a.domicilio || '') + '">' +
+        '<label for="avTel">Teléfono de la empresa (opcional)</label><input id="avTel" name="telefono" maxlength="30" inputmode="tel" value="' + esc(a.telefono || '') + '">' +
         '<label for="avCon">Contacto para dudas sobre los datos (correo o teléfono)</label><input id="avCon" name="contacto" maxlength="150" value="' + esc(a.contacto || '') + '">' +
         '<div class="fila botones">' + (hayDatos ? '<button class="btn sec" type="button" id="avisoCancelar">Cancelar</button>' : '') +
         '<button class="btn" type="submit">Guardar datos del aviso</button></div></form>';
@@ -3061,6 +3718,50 @@
       };
     }
     pintarAvisoDatos(false);
+
+    // ----- logo y botones de cada perfil (v10, solo administrador) -----
+    if (admin) {
+      var logoNuevo = null;
+      var pintarLogo = function () {
+        var caja = document.getElementById('logoCaja');
+        if (!caja) return;
+        var actual = logoNuevo || (estado.logo && estado.logo.logo) || '';
+        caja.innerHTML = actual ? '<img class="logo-vista" alt="Logo de la empresa" src="' + esc(actual) + '">' + (logoNuevo ? '<p class="sub">Así se verá. Toca "Guardar logo".</p>' : '') : '<p class="sub">Todavía no hay logo.</p>';
+        document.getElementById('logoQuitar').classList.toggle('oculto', !(estado.logo && estado.logo.logo) || !!logoNuevo);
+      };
+      pintarLogo();
+      document.getElementById('logoArchivo').onchange = function () {
+        var archivo = this.files && this.files[0];
+        if (!archivo) return;
+        reducirLogo(archivo).then(function (d) { logoNuevo = d; document.getElementById('logoGuardar').disabled = false; pintarLogo(); }).catch(avisarError);
+      };
+      var guardarLogo = function (dato, boton) {
+        enviando(boton, true);
+        llamar('guardarLogo', { logo: dato }).then(function (r) {
+          enviando(boton, false);
+          estado.logo = { ver: r.ver || '', logo: dato };
+          escribir('jea_logo', estado.logo);
+          logoNuevo = null;
+          document.getElementById('logoGuardar').disabled = true;
+          document.getElementById('logoArchivo').value = '';
+          avisar(dato ? 'Logo guardado.' : 'Logo quitado.');
+          pintarLogo();
+        }).catch(function (e) { enviando(boton, false); avisarError(e); });
+      };
+      document.getElementById('logoGuardar').onclick = function () { if (logoNuevo) guardarLogo(logoNuevo, this); };
+      document.getElementById('logoQuitar').onclick = function () { guardarLogo('', this); };
+      var pintarBarras = function () {
+        var ul = document.getElementById('barrasLista');
+        if (!ul || !vigente(gen)) return;
+        ul.innerHTML = ['VENDEDOR', 'ALMACEN', 'ADMINISTRATIVO', 'ADMIN'].map(function (rol) {
+          var b = ((estado.barrasPerfil || {})[rol] || []).length ? estado.barrasPerfil[rol] : BARRA_INICIO[rol];
+          return '<li class="clic" data-rol="' + rol + '"><strong>' + esc(NOMBRE_ROL[rol]) + '</strong>' + (((estado.barrasPerfil || {})[rol] || []).length ? '' : ' <span class="etq">De inicio</span>') +
+            '<div class="sub">' + esc(b.map(function (id) { var d = destinoPorId(id); return d ? d.texto : id; }).join(' · ')) + '</div></li>';
+        }).join('');
+        Array.prototype.forEach.call(ul.querySelectorAll('li[data-rol]'), function (li) { li.onclick = function () { editarBarra(li.dataset.rol, pintarBarras); }; });
+      };
+      pintarBarras();
+    }
 
     // ----- ver como -----
     if (document.getElementById('vcRol')) {
@@ -3158,93 +3859,6 @@
       };
     }
 
-    // ----- almacenes -----
-    var vendedores = null;
-    function pintarUbicaciones() {
-      if (!verUb || !vigente(gen)) return;
-      document.getElementById('ubLista').innerHTML = estado.ubicaciones.map(function (u) {
-        var vehiculo = [u.modelo, u.placas ? 'placas ' + u.placas : ''].filter(Boolean).join(' · ');
-        return '<li' + (editarUb ? ' class="clic" data-id="' + esc(u.id) + '"' : '') + '><strong>' + esc(u.nombre) + '</strong> <span class="etq">' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</span>' +
-          (u.activo === 'SI' ? '' : ' <span class="etq">Inactivo</span>') + (vehiculo ? '<div class="sub">' + esc(vehiculo) + '</div>' : '') +
-          (u.responsable ? '<div class="sub">Responsable: ' + esc(u.responsable) + '</div>' : '') + '</li>';
-      }).join('');
-      Array.prototype.forEach.call(document.querySelectorAll('#ubLista li[data-id]'), function (li) {
-        li.onclick = function () { formUbicacion(li.dataset.id); };
-      });
-    }
-    function conVendedores(listo) {
-      if (vendedores) return listo();
-      llamar('vendedores').then(function (r) { vendedores = r; if (vigente(gen)) listo(); }, function () { vendedores = []; if (vigente(gen)) listo(); });
-    }
-    var CAMPOS_UB = [
-      { k: 'nombre', texto: 'Nombre' }, { k: 'modelo', texto: 'Modelo' }, { k: 'placas', texto: 'Placas' },
-      { k: 'responsable_id', texto: 'Responsable', ver: function (v) { var x = (vendedores || []).filter(function (y) { return y.id === v; })[0]; return x ? x.nombre : (v ? 'Otro' : 'Sin asignar'); } },
-      { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
-    ];
-    /** Alta o edición de un almacén en una ventana: nombre, vendedor responsable (camionetas) y activo. */
-    function formUbicacion(id) {
-      var u = estado.ubicaciones.filter(function (x) { return x.id === id; })[0] || { tipo: 'CAMIONETA', nombre: '', responsable_id: '', activo: 'SI' };
-      conVendedores(function () {
-        var tipos = [{ valor: 'CAMIONETA', texto: 'Camioneta' }, { valor: 'FIJO', texto: 'Almacén fijo' }];
-        var puedeDesactivar = puedeP('borrar', 'EDITAR') && u.tipo !== 'GENERAL';
-        var br;
-        var cuerpo = ventana({
-          titulo: id ? 'Editar ' + u.nombre : 'Nuevo almacén',
-          html: '<form id="fUb"><div class="borrador-aviso"></div><div id="ubConflicto"></div>' +
-            '<input type="hidden" name="id" value="' + esc(u.id || '') + '">' +
-            (id ? '<input type="hidden" name="tipo" value="' + esc(u.tipo) + '"><p class="sub">Tipo: ' + esc(NOMBRE_TIPO[u.tipo] || u.tipo) + '</p>'
-              : '<label for="ubTipo">Tipo</label><select id="ubTipo" name="tipo">' + opciones(tipos, 'CAMIONETA') + '</select>') +
-            '<label for="ubNombre">Nombre</label><input id="ubNombre" name="nombre" required maxlength="60" value="' + esc(u.nombre) + '" placeholder="Ej. Camioneta 3 o Bodega norte">' +
-            // v7: placas y modelo aparte del nombre corto (solo camionetas).
-            '<div id="ubVehiculo" class="fila"><div><label for="ubModelo">Modelo</label><input id="ubModelo" name="modelo" maxlength="60" value="' + esc(u.modelo || '') + '" placeholder="Ej.: Nissan NP300 2020"></div>' +
-            '<div><label for="ubPlacas">Placas</label><input id="ubPlacas" name="placas" maxlength="15" autocapitalize="characters" value="' + esc(u.placas || '') + '" placeholder="Ej.: JAL-123-A"></div></div>' +
-            '<div id="ubRespCaja"><label for="ubResp">Vendedor responsable</label><select id="ubResp" name="responsable_id"><option value="">Sin asignar</option>' +
-            opciones(vendedores.map(function (v) { return { valor: v.id, texto: v.nombre }; }), u.responsable_id) + '</select></div>' +
-            (id && (puedeDesactivar || u.activo !== 'SI') ? '<label for="ubActivo">Activo</label><select id="ubActivo" name="activo"' + (puedeDesactivar ? '' : ' disabled') + '>' +
-              opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No (desactivar)' }], u.activo) + '</select><p class="sub">Solo se desactiva si ya no tiene existencias.</p>' : '') +
-            '<div class="fila botones"><button class="btn sec" type="button" id="ubCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
-          hayCambios: function () { return br.hayCambios(); },
-          alDescartar: function () { br.borrar(); }
-        });
-        var f = cuerpo.querySelector('#fUb');
-        br = conBorrador(f, 'ubicacion', id, id ? u : null, CAMPOS_UB, ['id', 'tipo'],
-          function () { return cargarBase().then(function () { return estado.ubicaciones.filter(function (x) { return x.id === id; })[0]; }); });
-        function tipoActual() { return id ? u.tipo : document.getElementById('ubTipo').value; }
-        function mostrarResp() {
-          document.getElementById('ubRespCaja').classList.toggle('oculto', tipoActual() !== 'CAMIONETA');
-          document.getElementById('ubVehiculo').classList.toggle('oculto', tipoActual() !== 'CAMIONETA');
-        }
-        if (!id) document.getElementById('ubTipo').onchange = mostrarResp;
-        mostrarResp();
-        document.getElementById('ubCancelar').onclick = function () { pedirCerrar(false); };
-        function enviar(forzar) {
-          var d = formulario('fUb');
-          if (d.tipo !== 'CAMIONETA') { d.responsable_id = ''; delete d.placas; delete d.modelo; }
-          if (!d.id) delete d.id;
-          else d.base_actualizado = br.base;
-          if (forzar) d.forzar = true;
-          var b = f.querySelector('button[type=submit]'); enviando(b, true);
-          llamar('guardarUbicacion', d).then(function () { br.borrar(); avisar(id ? 'Almacén guardado.' : 'Almacén agregado.'); return cargarBase(); })
-            .then(function () { cerrarVentana(false, function () { if (vigente(gen)) pintarUbicaciones(); }); })
-            .catch(function (e) {
-              enviando(b, false);
-              if (e && e.codigo === 'CONFLICTO' && f.isConnected) {
-                mostrarConflicto(document.getElementById('ubConflicto'), errorTexto(e), valoresForm(f), e.actual || {}, CAMPOS_UB, function (opcion) {
-                  if (opcion === 'mio') return enviar(true);
-                  ponerValores(f, aValoresForm(e.actual || {}, CAMPOS_UB));
-                  br.base = (e.actual && e.actual.actualizado) || br.base;
-                  br.borrar();
-                });
-                return;
-              }
-              avisarError(e);
-            });
-        }
-        f.onsubmit = function (ev) { ev.preventDefault(); enviar(false); };
-      });
-    }
-    pintarUbicaciones();
-    if (editarUb) document.getElementById('ubNuevo').onclick = function () { formUbicacion(''); };
 
     // ----- permisos (solo admin): v7: tocar una casilla edita solo ese perfil en esa acción -----
     var NIVELES = { NADA: 'Nada', VER: 'Ver', EDITAR: 'Editar' };
@@ -3738,40 +4352,303 @@
 
   var TIPO_CUENTA_TXT = { CARGO: 'Nota', ABONO: 'Abono', CANCELACION: 'Cancelación', DEVOLUCION: 'Devolución' };
 
-  /** Estado de cuenta en PDF: notas, abonos y saldo. */
-  function pdfEstadoCuenta(ec) {
-    var L = [{ t: empresa(), f: 'b', s: 16 }, { t: 'Estado de cuenta', f: 'b', s: 13 }, { t: 'Cliente: ' + ec.cliente.nombre + (ec.cliente.rfc ? ' · RFC ' + ec.cliente.rfc : ''), s: 11 },
-      { t: 'Al ' + fechaHora(ec.hoy), s: 10 }, { t: '', espacio: 6 },
-      { t: col('Fecha', 13) + col('Concepto', 26) + col('Cargo', 11, true) + col('Abono', 11, true) + col('Saldo', 12, true), f: 'm', s: 9 },
-      { t: new Array(74).join('-'), f: 'm', s: 9 }];
-    var saldo = 0;
-    ec.movimientos.forEach(function (m) {
-      var cargo = m.tipo === 'CARGO' ? m.importe : 0, abono = m.tipo === 'CARGO' ? 0 : m.importe;
-      saldo = redondo(saldo + cargo - abono);
-      L.push({ t: col(fechaHora(String(m.fecha).slice(0, 10)), 13) + col((TIPO_CUENTA_TXT[m.tipo] || m.tipo) + ' ' + (m.folio || '') + (m.tipo === 'CARGO' && m.vence ? ' v.' + String(m.vence).slice(5, 10) : ''), 26) +
-        col(cargo ? dinero(cargo) : '', 11, true) + col(abono ? dinero(abono) : '', 11, true) + col(dinero(saldo), 12, true), f: 'm', s: 9 });
-    });
-    L.push({ t: new Array(74).join('-'), f: 'm', s: 9 }, { t: 'Saldo: ' + dinero(ec.saldo.saldo), f: 'b', s: 13 });
-    if (ec.saldo.vencido > 0) L.push({ t: 'Vencido: ' + dinero(ec.saldo.vencido), f: 'b', s: 11 });
-    if (ec.saldo.a_favor > 0) L.push({ t: 'Saldo a favor: ' + dinero(ec.saldo.a_favor), s: 11 });
-    return crearPdf(L);
+  // ---------- estado de cuenta en PDF (v10: formato completo con logo) ----------
+  //
+  // Hoja carta con: logo y datos de la empresa (los que estén en Ajustes; si faltan, no sale nada raro),
+  // título y fecha, datos del cliente, movimientos (fecha, concepto, nota, cargo, abono y saldo),
+  // notas pendientes con su saldo y el resumen. Hecho aquí, sin librerías.
+
+  // Anchos de letra de Helvetica y Helvetica negrita (1/1000 del tamaño), de " " a "~".
+  var ANCHO_HELV = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+  var ANCHO_HELVB = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+
+  function anchoTexto(t, tam, negrita) {
+    var tabla = negrita ? ANCHO_HELVB : ANCHO_HELV, w = 0;
+    t = String(t || '');
+    for (var i = 0; i < t.length; i++) {
+      var ch = t.charAt(i).normalize ? t.charAt(i).normalize('NFD').charAt(0) : t.charAt(i);
+      var c = ch.charCodeAt(0);
+      w += c >= 32 && c <= 126 ? tabla[c - 32] : 556;
+    }
+    return w * tam / 1000;
   }
 
-  function textoEstadoCuenta(ec) {
-    var l = [empresa() + ' · Estado de cuenta al ' + fechaHora(ec.hoy), 'Cliente: ' + ec.cliente.nombre, ''];
-    var pendientes = [];
-    // Notas que aún tienen saldo (lo pagado se aplica a lo más viejo).
-    var abonos = ec.movimientos.filter(function (m) { return m.tipo !== 'CARGO'; }).reduce(function (s, m) { return s + m.importe; }, 0);
+  /** Recorta un texto para que quepa en `ancho` puntos (con "…" como "..."). */
+  function cabe(t, ancho, tam, negrita) {
+    t = String(t || '');
+    if (anchoTexto(t, tam, negrita) <= ancho) return t;
+    while (t.length > 1 && anchoTexto(t + '...', tam, negrita) > ancho) t = t.slice(0, -1);
+    return t + '...';
+  }
+
+  /** Ancho y alto de un JPEG (lee el encabezado SOF). bin: texto con un byte por letra. */
+  function tamanoJpeg(bin) {
+    var i = 2;
+    while (i + 9 < bin.length) {
+      if (bin.charCodeAt(i) !== 0xFF) { i++; continue; }
+      var m = bin.charCodeAt(i + 1);
+      var largo = bin.charCodeAt(i + 2) * 256 + bin.charCodeAt(i + 3);
+      if ((m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF)) {
+        return { alto: bin.charCodeAt(i + 5) * 256 + bin.charCodeAt(i + 6), ancho: bin.charCodeAt(i + 7) * 256 + bin.charCodeAt(i + 8), comps: bin.charCodeAt(i + 9) };
+      }
+      i += 2 + largo;
+    }
+    return null;
+  }
+
+  /** Documento PDF con texto, líneas, rectángulos e imagen JPEG. Coordenadas en puntos desde abajo a la izquierda. */
+  function DocPdf() { this.pags = []; this.img = null; this.nueva(); }
+  DocPdf.prototype.nueva = function () { this.ops = []; this.pags.push(this.ops); };
+  DocPdf.prototype.texto = function (x, y, t, op) {
+    op = op || {};
+    var tam = op.tam || 10, f = op.b ? 'F2' : 'F1';
+    t = String(t === null || t === undefined ? '' : t);
+    if (op.ancho) t = cabe(t, op.ancho, tam, op.b);
+    if (op.der) x = x - anchoTexto(t, tam, op.b);
+    if (op.centro) x = x - anchoTexto(t, tam, op.b) / 2;
+    this.ops.push((op.gris !== undefined ? op.gris + ' g ' : '') + 'BT /' + f + ' ' + tam + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + pdfTxt(t) + ') Tj ET' + (op.gris !== undefined ? ' 0 g' : ''));
+  };
+  DocPdf.prototype.linea = function (x1, y1, x2, y2, gris, grosor) {
+    this.ops.push((gris || 0) + ' G ' + (grosor || 0.5) + ' w ' + x1 + ' ' + y1.toFixed(1) + ' m ' + x2 + ' ' + y2.toFixed(1) + ' l S 0 G');
+  };
+  DocPdf.prototype.rect = function (x, y, w, h, gris) {
+    this.ops.push(gris + ' g ' + x + ' ' + y.toFixed(1) + ' ' + w + ' ' + h.toFixed(1) + ' re f 0 g');
+  };
+  /** Pone el logo (JPEG en base64) en una caja de ancho×alto, sin deformarlo. Devuelve el ancho usado. */
+  DocPdf.prototype.logo = function (dataUrl, x, yArriba, maxAncho, maxAlto) {
+    var m = /^data:image\/jpeg;base64,(.+)$/.exec(String(dataUrl || ''));
+    if (!m) return 0;
+    var bin;
+    try { bin = atob(m[1]); } catch (e) { return 0; }
+    var t = tamanoJpeg(bin);
+    if (!t || !t.ancho || !t.alto) return 0;
+    var k = Math.min(maxAncho / t.ancho, maxAlto / t.alto);
+    var w = Math.round(t.ancho * k), h = Math.round(t.alto * k);
+    this.img = { bin: bin, ancho: t.ancho, alto: t.alto, gris: t.comps === 1 };
+    this.ops.push('q ' + w + ' 0 0 ' + h + ' ' + x + ' ' + (yArriba - h) + ' cm /Im1 Do Q');
+    return w;
+  };
+  DocPdf.prototype.generar = function () {
+    var objs = [], self = this;
+    objs[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+    objs[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+    var recursos = '<< /Font << /F1 3 0 R /F2 4 0 R >>';
+    var base = 5;
+    if (this.img) {
+      objs[5] = '<< /Type /XObject /Subtype /Image /Width ' + this.img.ancho + ' /Height ' + this.img.alto + ' /ColorSpace /' + (this.img.gris ? 'DeviceGray' : 'DeviceRGB') +
+        ' /BitsPerComponent 8 /Filter /DCTDecode /Length ' + this.img.bin.length + ' >>\nstream\n' + this.img.bin + '\nendstream';
+      recursos += ' /XObject << /Im1 5 0 R >>';
+      base = 6;
+    }
+    recursos += ' >>';
+    var kids = [];
+    this.pags.forEach(function (ops, i) {
+      var nPag = base + i * 2, nCont = nPag + 1;
+      var cont = ops.concat(['0.45 g BT /F1 8 Tf 40 24 Td (' + pdfTxt('Página ' + (i + 1) + ' de ' + self.pags.length) + ') Tj ET 0 g']).join('\n');
+      objs[nPag] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources ' + recursos + ' /Contents ' + nCont + ' 0 R >>';
+      objs[nCont] = '<< /Length ' + cont.length + ' >>\nstream\n' + cont + '\nendstream';
+      kids.push(nPag + ' 0 R');
+    });
+    objs[2] = '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + this.pags.length + ' >>';
+    var pdf = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', offs = [];
+    for (var n = 1; n < objs.length; n++) { offs[n] = pdf.length; pdf += n + ' 0 obj\n' + objs[n] + '\nendobj\n'; }
+    var xref = pdf.length;
+    pdf += 'xref\n0 ' + objs.length + '\n0000000000 65535 f \n';
+    for (var k = 1; k < objs.length; k++) pdf += ('0000000000' + offs[k]).slice(-10) + ' 00000 n \n';
+    pdf += 'trailer\n<< /Size ' + objs.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF';
+    return pdf;
+  };
+
+  /** Datos de la empresa que hay en Ajustes (solo los que están llenos). */
+  function datosEmpresa() {
+    var a = estado.avisoPriv || {};
+    return { nombre: a.responsable || '', rfc: a.rfc || '', domicilio: a.domicilio || '', telefono: a.telefono || '', contacto: a.contacto || '' };
+  }
+
+  /** Qué fue cada movimiento, en palabras. */
+  function conceptoMovimiento(m) {
+    if (m.tipo === 'CARGO') return /contado/i.test(m.nota || '') ? 'Venta de contado' : 'Venta a crédito';
+    if (m.tipo === 'ABONO') {
+      var t = m.nota === 'Pago de contado' ? 'Pago de contado' : (m.nota === 'Anticipo' ? 'Anticipo' : 'Abono');
+      return t + (m.forma_pago ? ' (' + (FORMA_PAGO_TXT[m.forma_pago] || m.forma_pago).toLowerCase() + ')' : '');
+    }
+    return TIPO_CUENTA_TXT[m.tipo] || m.tipo;
+  }
+  /** Folio de la nota de un movimiento ("—" si un abono no fue a una nota). */
+  function notaDeMovimiento(m) {
+    if (m.tipo === 'CARGO' || m.venta_id) return m.folio || '';
+    if (m.tipo === 'ABONO' && /^AB-/.test(m.folio || '')) return 'A lo más viejo';
+    return m.folio || '';
+  }
+
+  /** Notas con saldo: las del servidor (v10) o, con un servidor anterior, pagando primero lo más viejo. */
+  function notasPendientes(ec) {
+    if (Array.isArray(ec.notas)) return ec.notas.filter(function (n) { return n.pendiente > 0.005; });
+    var abonos = ec.movimientos.filter(function (m) { return m.tipo !== 'CARGO'; }).reduce(function (t, m) { return t + m.importe; }, 0);
+    var r = [];
     ec.movimientos.filter(function (m) { return m.tipo === 'CARGO'; }).forEach(function (m) {
       var debe = Math.max(0, m.importe - abonos);
       abonos = Math.max(0, abonos - m.importe);
-      if (debe > 0.005) pendientes.push('Nota ' + m.folio + ' del ' + fechaHora(String(m.fecha).slice(0, 10)) + ': ' + dinero(debe) + (m.vence ? ' (vence ' + fechaHora(m.vence) + ')' : ''));
+      if (debe > 0.005) r.push({ venta_id: m.venta_id || '', folio: m.folio, fecha: m.fecha, vence: m.vence, importe: m.importe, pagado: redondo(m.importe - debe), pendiente: redondo(debe) });
     });
-    if (pendientes.length) l = l.concat(pendientes.slice(0, 30), ['']);
+    return r;
+  }
+
+  function pdfEstadoCuenta(ec) {
+    var doc = new DocPdf(), X0 = 40, X1 = 572, y = 752;
+    var emp = datosEmpresa();
+    var logo = estado.logo && estado.logo.logo;
+    // ----- encabezado: logo a la izquierda, título y fecha a la derecha; abajo los datos de la empresa -----
+    doc.texto(X1, y - 6, 'ESTADO DE CUENTA', { b: true, tam: 16, der: true });
+    doc.texto(X1, y - 22, 'Fecha: ' + fechaHora(ec.hoy), { tam: 10, der: true });
+    var anchoLogo = logo ? doc.logo(logo, X0, y + 8, 150, 62) : 0;
+    var yEmp = anchoLogo ? y - 66 : y;
+    var anchoEmp = anchoLogo ? X1 - X0 : 330;
+    if (emp.nombre) { doc.texto(X0, yEmp - 4, emp.nombre, { b: true, tam: 12, ancho: anchoEmp }); yEmp -= 16; }
+    [emp.rfc ? 'RFC ' + emp.rfc : '', emp.domicilio, [emp.telefono ? 'Tel. ' + emp.telefono : '', emp.contacto].filter(Boolean).join(' · ')].filter(Boolean).forEach(function (l) {
+      doc.texto(X0, yEmp - 4, l, { tam: 9, gris: 0.3, ancho: anchoEmp }); yEmp -= 12;
+    });
+    y = Math.min(yEmp, y - 30) - 10;
+    doc.linea(X0, y, X1, y, 0.2, 1.2);
+    y -= 18;
+    // ----- cliente -----
+    var c = ec.cliente || {};
+    doc.texto(X0, y, 'Cliente', { tam: 9, gris: 0.4 });
+    doc.texto(X0 + 50, y, c.nombre || '', { b: true, tam: 11, ancho: 300 });
+    var credito = textoCredito(c);
+    if (credito) doc.texto(X1, y, credito, { tam: 9, der: true, gris: 0.3 });
+    y -= 14;
+    var extra = [c.rfc ? 'RFC ' + c.rfc : '', c.telefono ? 'Tel. ' + c.telefono : ''].filter(Boolean).join(' · ');
+    if (extra) { doc.texto(X0 + 50, y, extra, { tam: 9, gris: 0.3 }); y -= 14; }
+    y -= 8;
+    // ----- resumen -----
+    var sd = ec.saldo || {};
+    var cajas = [['Total vendido', sd.cargos], ['Total pagado', sd.abonos], ['Saldo', sd.saldo]];
+    if (sd.vencido > 0) cajas.push(['Vencido', sd.vencido]);
+    if (sd.a_favor > 0) cajas[2] = ['Saldo a favor', sd.a_favor];
+    var anchoC = (X1 - X0 - (cajas.length - 1) * 8) / cajas.length;
+    cajas.forEach(function (k, i) {
+      var x = X0 + i * (anchoC + 8);
+      doc.rect(x, y - 34, anchoC, 38, k[0] === 'Vencido' ? 0.93 : 0.95);
+      doc.texto(x + 8, y - 8, k[0], { tam: 8, gris: 0.35 });
+      doc.texto(x + 8, y - 26, dinero(k[1]), { b: true, tam: 13 });
+    });
+    y -= 52;
+    // ----- movimientos -----
+    var cols = [{ t: 'Fecha', x: X0 + 4 }, { t: 'Concepto', x: X0 + 72 }, { t: 'Nota', x: X0 + 236 }, { t: 'Cargo', x: X0 + 384, der: true }, { t: 'Abono', x: X0 + 458, der: true }, { t: 'Saldo', x: X1 - 4, der: true }];
+    function cabeza(titulo) {
+      doc.texto(X0, y, titulo, { b: true, tam: 11 }); y -= 8;
+      doc.rect(X0, y - 16, X1 - X0, 16, 0.88);
+      cols.forEach(function (k) { doc.texto(k.x, y - 11, k.t, { b: true, tam: 8.5, der: k.der }); });
+      y -= 30;
+    }
+    function espacio(alto, titulo) {
+      if (y - alto >= 50) return;
+      doc.nueva(); y = 752;
+      if (titulo) cabeza(titulo + ' (sigue)');
+    }
+    cabeza('Movimientos');
+    var saldo = 0, par = false;
+    ec.movimientos.forEach(function (m) {
+      espacio(15, 'Movimientos');
+      var cargo = m.tipo === 'CARGO' ? m.importe : 0, abono = m.tipo === 'CARGO' ? 0 : m.importe;
+      saldo = redondo(saldo + cargo - abono);
+      if (par) doc.rect(X0, y - 4, X1 - X0, 14, 0.97);
+      par = !par;
+      doc.texto(cols[0].x, y, fechaHora(String(m.fecha).slice(0, 10)), { tam: 8.5 });
+      var credito = m.tipo === 'CARGO' && m.vence && !/contado/i.test(m.nota || '');
+      doc.texto(cols[1].x, y, conceptoMovimiento(m) + (credito ? ' · vence ' + fechaHora(m.vence) : ''), { tam: 8.5, ancho: 160 });
+      doc.texto(cols[2].x, y, notaDeMovimiento(m), { tam: 8.5, ancho: 100 });
+      if (cargo) doc.texto(cols[3].x, y, dinero(cargo), { tam: 8.5, der: true });
+      if (abono) doc.texto(cols[4].x, y, dinero(abono), { tam: 8.5, der: true });
+      doc.texto(cols[5].x, y, dinero(saldo), { tam: 8.5, der: true, b: true });
+      y -= 14;
+    });
+    if (!ec.movimientos.length) { doc.texto(X0 + 4, y, 'Sin movimientos.', { tam: 9, gris: 0.4 }); y -= 14; }
+    doc.linea(X0, y + 8, X1, y + 8, 0.6, 0.5);
+    // ----- notas pendientes -----
+    var pend = notasPendientes(ec);
+    if (pend.length) {
+      y -= 14;
+      espacio(60);
+      cols = [{ t: 'Nota', x: X0 + 4 }, { t: 'Fecha', x: X0 + 110 }, { t: 'Vence', x: X0 + 200 }, { t: 'Importe', x: X0 + 384, der: true }, { t: 'Pagado', x: X0 + 458, der: true }, { t: 'Debe', x: X1 - 4, der: true }];
+      cabeza('Notas pendientes');
+      par = false;
+      pend.forEach(function (n) {
+        espacio(15, 'Notas pendientes');
+        if (par) doc.rect(X0, y - 4, X1 - X0, 14, 0.97);
+        par = !par;
+        var vencida = n.vence && String(n.vence).slice(0, 10) < String(ec.hoy).slice(0, 10);
+        doc.texto(cols[0].x, y, n.folio || '', { tam: 8.5, b: true });
+        doc.texto(cols[1].x, y, fechaHora(String(n.fecha).slice(0, 10)), { tam: 8.5 });
+        doc.texto(cols[2].x, y, n.vence ? fechaHora(n.vence) + (vencida ? ' (vencida)' : '') : '—', { tam: 8.5 });
+        doc.texto(cols[3].x, y, dinero(n.importe), { tam: 8.5, der: true });
+        doc.texto(cols[4].x, y, dinero(n.pagado), { tam: 8.5, der: true });
+        doc.texto(cols[5].x, y, dinero(n.pendiente), { tam: 8.5, der: true, b: true });
+        y -= 14;
+      });
+      doc.linea(X0, y + 8, X1, y + 8, 0.6, 0.5);
+    }
+    // ----- total -----
+    espacio(40);
+    y -= 12;
+    doc.texto(X1, y, (sd.a_favor > 0 ? 'Saldo a favor: ' + dinero(sd.a_favor) : 'Saldo: ' + dinero(sd.saldo)), { b: true, tam: 13, der: true });
+    if (sd.vencido > 0) { y -= 16; doc.texto(X1, y, 'Vencido: ' + dinero(sd.vencido), { b: true, tam: 10, der: true }); }
+    y -= 22;
+    doc.texto(X0, y, 'Precios con IVA incluido.', { tam: 8.5, gris: 0.4 });
+    return doc.generar();
+  }
+
+  function textoEstadoCuenta(ec) {
+    var l = [(datosEmpresa().nombre ? datosEmpresa().nombre + ' · ' : '') + 'Estado de cuenta al ' + fechaHora(ec.hoy), 'Cliente: ' + ec.cliente.nombre, ''];
+    var pendientes = notasPendientes(ec).map(function (n) {
+      return 'Nota ' + n.folio + ' del ' + fechaHora(String(n.fecha).slice(0, 10)) + ': debe ' + dinero(n.pendiente) + (n.pagado > 0 ? ' (de ' + dinero(n.importe) + ')' : '') + (n.vence ? ', vence ' + fechaHora(n.vence) : '');
+    });
+    if (pendientes.length) l = l.concat(['Notas pendientes:'], pendientes.slice(0, 30), pendientes.length > 30 ? ['… y ' + (pendientes.length - 30) + ' más (ver PDF).'] : [], ['']);
     l.push('Saldo: ' + dinero(ec.saldo.saldo));
     if (ec.saldo.vencido > 0) l.push('Vencido: ' + dinero(ec.saldo.vencido));
     if (ec.saldo.a_favor > 0) l.push('Saldo a favor: ' + dinero(ec.saldo.a_favor));
     return l.join('\n');
+  }
+
+  // ---------- logo de la empresa (v10) ----------
+
+  /** El servidor dice qué versión de logo hay; si este teléfono tiene otra, la pide (se guarda para usarla sin señal). */
+  function revisarLogo(ver) {
+    if (!estado.logo) estado.logo = leer('jea_logo') || { ver: '', logo: '' };
+    if (estado.logo.ver === ver) return;
+    if (!ver) { estado.logo = { ver: '', logo: '' }; escribir('jea_logo', estado.logo); return; }
+    if (revisarLogo.pidiendo === ver) return;
+    revisarLogo.pidiendo = ver;
+    llamar('logoEmpresa').then(function (r) {
+      revisarLogo.pidiendo = null;
+      if (r && typeof r.logo === 'string') { estado.logo = { ver: r.ver || ver, logo: r.logo }; escribir('jea_logo', estado.logo); }
+    }).catch(function () { revisarLogo.pidiendo = null; });
+  }
+
+  /** Reduce una imagen a JPEG (máximo 480×200, fondo blanco) para el logo. */
+  function reducirLogo(archivo) {
+    return new Promise(function (ok, mal) {
+      if (!archivo || !/^image\//.test(archivo.type || '')) return mal(new Error('Elige una imagen (JPG o PNG).'));
+      var url = URL.createObjectURL(archivo);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var k = Math.min(1, 480 / img.naturalWidth, 200 / img.naturalHeight);
+        var w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        var q = 0.9, d = c.toDataURL('image/jpeg', q);
+        while (d.length > 38000 && q > 0.4) { q -= 0.1; d = c.toDataURL('image/jpeg', q); }
+        if (d.length > 38000) return mal(new Error('La imagen es muy pesada. Usa una más sencilla.'));
+        ok(d);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); mal(new Error('No se pudo leer esa imagen.')); };
+      img.src = url;
+    });
   }
 
   /** Abre el chat de WhatsApp del cliente con el mensaje escrito (sin número: WhatsApp pide el contacto). */
@@ -4162,7 +5039,7 @@
       var l = agregarAlCarrito(info.p, info.tipo === 'caja' ? 'CAJA' : 'PIEZA', lote);
       avisar(info.p.nombre + ': ' + l.cantidad + ' ' + unidadTxt(l.unidad, l.cantidad));
       pintarLineas();
-    });
+    }, { limpiar: true });
     var b;
     if ((b = document.getElementById('vModoPedido'))) b.onclick = function () { c.modo = 'pedido'; c.pedido_id = ''; guardarCarrito(); apVender(caja, gen, st); };
     if ((b = document.getElementById('vModoVenta'))) b.onclick = function () { c.modo = 'venta'; guardarCarrito(); apVender(caja, gen, st); };
@@ -4186,7 +5063,7 @@
           estado.carrito = carritoNuevo(puedeP('ventas', 'EDITAR') ? 'venta' : 'pedido'); guardarCarrito();
           avisar('Pedido ' + r.folio + ' guardado.' + (r.faltan && r.faltan.length ? ' Faltan productos: quedaron en Por resurtir.' : ''));
           cargarDatosVentas().catch(function () {});
-          if (vigente(gen)) { history.replaceState({ p: 'ventas', n: 1, sub: 'pedidos' }, ''); mostrar({ p: 'ventas', n: 1, sub: 'pedidos' }); }
+          if (vigente(gen)) { history.replaceState({ p: 'ventas', n: nivel(), sub: 'pedidos' }, ''); mostrar({ p: 'ventas', n: nivel(), sub: 'pedidos' }); }
         }).catch(function (e) { enviando(boton, false); avisarError(e); });
       }
       if (c.forma === 'CONTADO' && !c.forma_pago) return avisar('Elige cómo pagó: efectivo, transferencia o tarjeta.', true);
@@ -4382,7 +5259,7 @@
       car.cliente_id = c.id; car.modo = car.modo || 'venta';
       if (Number(c.descuento) > 0 && car.descuento.tipo === 'ninguno') { car.descuento = { tipo: 'pct', pct: Number(c.descuento), libre: [5, 10].indexOf(Number(c.descuento)) < 0 }; aplicarDescuento(car); }
       guardarCarrito();
-      cerrarVentana(false, function () { mostrar({ p: 'ventas', n: 1, sub: 'vender' }); history.replaceState({ p: 'ventas', n: 1, sub: 'vender' }, ''); });
+      cerrarVentana(false, function () { mostrar({ p: 'ventas', n: nivel(), sub: 'vender' }); history.replaceState({ p: 'ventas', n: nivel(), sub: 'vender' }, ''); });
     };
     if ((b = document.getElementById('fcCobrar'))) b.onclick = function () { cerrarVentana(false, function () { ventanaCobrar(c, function () { if (alCambiar) alCambiar(); }); }); };
     if ((b = document.getElementById('fcEditar'))) b.onclick = function () { cerrarVentana(false, function () { formCliente(c, { alGuardar: function () { if (alCambiar) alCambiar(); } }); }); };
@@ -4395,8 +5272,18 @@
         (s.a_favor > 0 ? '<span>A favor: <b>' + esc(dinero(s.a_favor)) + '</b></span>' : '') + '</div>' +
         '<button type="button" class="btn" id="fcEnviarEc">' + (c.telefono ? 'Enviar estado de cuenta a ' + esc(c.nombre) : 'Compartir estado de cuenta (PDF)') + '</button>' +
         '<div class="acciones">' + (c.telefono ? '<button type="button" class="btn-chico" id="fcEcPdf">Compartir PDF</button>' : '') + '</div>' +
-        '<ul class="lista caja-desliza">' + ec.movimientos.slice().reverse().slice(0, 60).map(function (m) {
-          return '<li class="mov"><div class="mov-cab"><strong>' + esc(TIPO_CUENTA_TXT[m.tipo] || m.tipo) + ' ' + esc(m.folio || '') + '</strong><span>' + (m.tipo === 'CARGO' ? '' : '−') + esc(dinero(m.importe)) + '</span></div>' +
+        (function () {
+          var pend = notasPendientes(ec);
+          if (!pend.length) return '';
+          return '<h3>Notas pendientes</h3><ul class="lista caja-desliza">' + pend.map(function (n) {
+            var vencida = n.vence && String(n.vence).slice(0, 10) < String(ec.hoy).slice(0, 10);
+            return '<li><div class="mov-cab"><strong>Nota ' + esc(n.folio) + '</strong><span>Debe <b>' + esc(dinero(n.pendiente)) + '</b></span></div>' +
+              '<div class="sub">' + esc(fechaHora(String(n.fecha).slice(0, 10))) + ' · de ' + esc(dinero(n.importe)) + (n.vence ? ' · ' + (vencida ? '<span class="error-txt">vencida ' + esc(fechaHora(n.vence)) + '</span>' : 'vence ' + esc(fechaHora(n.vence))) : '') + '</div></li>';
+          }).join('') + '</ul>';
+        })() +
+        '<h3>Movimientos</h3><ul class="lista caja-desliza">' + ec.movimientos.slice().reverse().slice(0, 60).map(function (m) {
+          var titulo = m.tipo === 'ABONO' && m.venta_id ? 'Abono a nota ' + (m.folio || '') : (TIPO_CUENTA_TXT[m.tipo] || m.tipo) + ' ' + (m.folio || '');
+          return '<li class="mov"><div class="mov-cab"><strong>' + esc(titulo) + '</strong><span>' + (m.tipo === 'CARGO' ? '' : '−') + esc(dinero(m.importe)) + '</span></div>' +
             '<div class="sub">' + esc(fechaHora(m.fecha)) + (m.forma_pago ? ' · ' + esc(FORMA_PAGO_TXT[m.forma_pago] || m.forma_pago) : '') + (m.tipo === 'CARGO' && m.vence ? ' · vence ' + esc(fechaHora(m.vence)) : '') + '</div></li>';
         }).join('') + '</ul>';
       document.getElementById('fcEnviarEc').onclick = function () {
@@ -4408,13 +5295,41 @@
     }).catch(function (e) { var box = document.getElementById('fcCuenta'); if (box) box.innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
   }
 
-  /** Registrar un pago o abono (también sin señal). */
+  /**
+   * Reparte un pago entre las notas palomeadas (igual que el servidor): de la más vieja a la más nueva;
+   * lo que sobre va a lo más viejo. pend: notas con saldo; elegidas: ids de venta.
+   */
+  function repartirPagoLocal(importe, pend, elegidas) {
+    var resto = redondo(importe), r = [];
+    pend.filter(function (n) { return elegidas.indexOf(n.venta_id) >= 0; }).forEach(function (n) {
+      if (resto <= 0.005) return;
+      var t = redondo(Math.min(n.pendiente, resto));
+      resto = redondo(resto - t);
+      r.push({ folio: n.folio, importe: t, resta: redondo(n.pendiente - t) });
+    });
+    if (resto > 0.005) r.push({ folio: '', importe: resto, resta: 0 });
+    return r;
+  }
+
+  function textoReparto(partes) {
+    return partes.map(function (x) {
+      return x.folio ? 'Nota ' + x.folio + ': ' + dinero(x.importe) + (x.resta > 0.005 ? ' (queda debiendo ' + dinero(x.resta) + ')' : ' (liquidada)') : 'A lo más viejo: ' + dinero(x.importe);
+    });
+  }
+
+  /**
+   * Registrar un pago o abono (también sin señal). v10: lista de notas pendientes para palomear (una o varias);
+   * si paga menos, abona a la nota elegida; sin palomear va a lo más viejo, como antes.
+   */
   function ventanaCobrar(c, alGuardar) {
     var s = saldoCliente(c);
+    var pend = null, elegidas = [], manual = false;
     var cuerpo = ventana({
       titulo: 'Cobrar a ' + c.nombre,
       html: '<form id="fCob"><p class="sub">Debe ' + esc(dinero(s.saldo)) + (s.vencido > 0 ? ' · vencido ' + esc(dinero(s.vencido)) : '') + '</p>' +
+        '<label>¿Qué notas paga?</label><div id="cbNotas"><p class="sub">' + (puedeP('cuentas', 'VER') ? 'Cargando notas…' : 'El pago va a la nota más vieja.') + '</p></div>' +
         '<label for="cbImp">Importe</label><input id="cbImp" name="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required value="' + esc(s.saldo > 0 ? s.saldo : '') + '">' +
+        '<div id="cbReparto" class="cob-reparto sub"></div>' +
         '<label>Forma de pago</label><div class="chips" id="cbFp">' + (dv().formas_pago || []).map(function (f) {
           return '<button type="button" class="chip" data-fp="' + f + '">' + esc(FORMA_PAGO_TXT[f] || f) + '</button>';
         }).join('') + '</div>' +
@@ -4423,28 +5338,85 @@
       hayCambios: function () { return false; }
     });
     var forma = '';
+    var imp = document.getElementById('cbImp');
     Array.prototype.forEach.call(cuerpo.querySelectorAll('#cbFp button'), function (b) {
       b.onclick = function () { forma = b.dataset.fp; Array.prototype.forEach.call(cuerpo.querySelectorAll('#cbFp button'), function (x) { x.classList.toggle('activo', x === b); }); };
     });
     document.getElementById('cbCancelar').onclick = function () { pedirCerrar(false); };
+
+    function pintarReparto() {
+      var caja = document.getElementById('cbReparto');
+      if (!caja) return;
+      var v = redondo(imp.value);
+      if (!pend || !elegidas.length || !(v > 0)) { caja.innerHTML = pend && pend.length ? 'Sin palomear ninguna, el pago va a la nota más vieja.' : ''; return; }
+      caja.innerHTML = 'Se aplica así:<br>' + textoReparto(repartirPagoLocal(v, pend, elegidas)).map(esc).join('<br>');
+    }
+    function pintarNotas() {
+      var caja = document.getElementById('cbNotas');
+      if (!caja) return;
+      if (!pend.length) { caja.innerHTML = '<p class="sub">No hay notas pendientes.</p>'; return; }
+      caja.innerHTML = '<ul class="cob-notas">' + pend.map(function (n) {
+        var marcada = elegidas.indexOf(n.venta_id) >= 0;
+        return '<li class="' + (marcada ? 'marcada' : '') + '"><input type="checkbox" id="cbN' + esc(n.venta_id) + '" data-venta="' + esc(n.venta_id) + '"' + (marcada ? ' checked' : '') + '>' +
+          '<label class="cob-txt" for="cbN' + esc(n.venta_id) + '"><strong>Nota ' + esc(n.folio) + '</strong> · debe <b>' + esc(dinero(n.pendiente)) + '</b><div class="sub">' +
+          esc(fechaHora(String(n.fecha).slice(0, 10))) + (n.vence ? ' · vence ' + esc(fechaHora(n.vence)) : '') + (n.pagado > 0 ? ' · de ' + esc(dinero(n.importe)) : '') + '</div></label></li>';
+      }).join('') + '</ul>';
+      Array.prototype.forEach.call(caja.querySelectorAll('input[data-venta]'), function (x) {
+        x.onchange = function () {
+          var id = x.dataset.venta;
+          elegidas = elegidas.filter(function (e) { return e !== id; });
+          if (x.checked) elegidas.push(id);
+          x.parentNode.classList.toggle('marcada', x.checked);
+          // El importe sigue a lo palomeado mientras no se escriba a mano.
+          if (!manual) {
+            var suma = pend.filter(function (n) { return elegidas.indexOf(n.venta_id) >= 0; }).reduce(function (t, n) { return t + n.pendiente; }, 0);
+            imp.value = elegidas.length ? redondo(suma) : (s.saldo > 0 ? s.saldo : '');
+          }
+          pintarReparto();
+        };
+      });
+      pintarReparto();
+    }
+    imp.oninput = function () { manual = true; pintarReparto(); };
+    if (puedeP('cuentas', 'VER')) {
+      llamar('estadoCuenta', { cliente_id: c.id }).then(function (ec) {
+        if (!document.getElementById('cbNotas')) return;
+        pend = notasPendientes(ec).filter(function (n) { return n.venta_id; });
+        pintarNotas();
+      }).catch(function () {
+        var caja = document.getElementById('cbNotas');
+        if (caja) caja.innerHTML = '<p class="sub">Sin señal: no se pueden ver las notas. El pago va a la nota más vieja.</p>';
+      });
+    }
+
     var f = cuerpo.querySelector('#fCob');
     f.onsubmit = function (ev) {
       ev.preventDefault();
       var d = formulario('fCob');
-      var imp = redondo(d.importe);
-      if (!(imp > 0)) return avisar('Escribe cuánto pagó.', true);
+      var monto = redondo(d.importe);
+      if (!(monto > 0)) return avisar('Escribe cuánto pagó.', true);
       if (!forma) return avisar('Elige cómo pagó.', true);
-      if (imp > s.saldo + 0.005) return avisar(s.saldo > 0 ? 'Debe ' + dinero(s.saldo) + '. No se puede abonar más.' : 'Este cliente no debe nada.', true);
+      if (monto > s.saldo + 0.005) return avisar(s.saldo > 0 ? 'Debe ' + dinero(s.saldo) + '. No se puede abonar más.' : 'Este cliente no debe nada.', true);
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
-      guardarOEncolar('registrarAbono', { cliente_id: c.id, importe: imp, forma_pago: forma, nota: d.nota || '' }, 'Abono de ' + dinero(imp), 'envio_id').then(function (x) {
+      var datos = { cliente_id: c.id, importe: monto, forma_pago: forma, nota: d.nota || '' };
+      if (elegidas.length) datos.ventas = elegidas.join(',');
+      var repartoLocal = pend && elegidas.length ? repartirPagoLocal(monto, pend, elegidas) : null;
+      guardarOEncolar('registrarAbono', datos, 'Abono de ' + dinero(monto), 'envio_id').then(function (x) {
         if (x.r) { c.saldo = x.r.saldo; c.vencido = x.r.vencido; }
-        var recibo = empresa() + ' · Recibo de pago\n' + fechaHora(fechaLocal(Date.now())) + '\nCliente: ' + c.nombre + '\nPagó: ' + dinero(imp) + ' (' + (FORMA_PAGO_TXT[forma] || forma) + ')\nSaldo: ' + dinero(x.r ? x.r.saldo : saldoCliente(c).saldo);
+        var partes = x.r && Array.isArray(x.r.aplicado) && x.r.aplicado.some(function (a) { return a.folio && !/^AB-/.test(a.folio); }) ? x.r.aplicado : repartoLocal;
+        var lineasReparto = partes ? textoReparto(partes.map(function (a) { return { folio: /^AB-/.test(a.folio || '') ? '' : a.folio, importe: a.importe, resta: a.resta }; })) : [];
+        var emp = datosEmpresa().nombre;
+        var recibo = (emp ? emp + ' · ' : '') + 'Recibo de pago\n' + fechaHora(fechaLocal(Date.now())) + '\nCliente: ' + c.nombre + '\nPagó: ' + dinero(monto) + ' (' + (FORMA_PAGO_TXT[forma] || forma) + ')' +
+          (lineasReparto.length ? '\n' + lineasReparto.join('\n') : '') + '\nSaldo: ' + dinero(x.r ? x.r.saldo : saldoCliente(c).saldo);
         avisar(x.pendiente ? 'Sin señal: el pago se guardó en el teléfono y se envía solo.' : 'Pago registrado.');
         cerrarVentana(false, function () {
           if (alGuardar) alGuardar();
-          if (!c.telefono) return;
-          ventana({ titulo: 'Pago registrado', html: '<p>' + esc(dinero(imp)) + ' de ' + esc(c.nombre) + '.</p><button type="button" class="btn" id="cbRecibo">Enviar recibo a ' + esc(c.nombre) + ' por WhatsApp</button><button type="button" class="btn sec" id="cbListo">Listo</button>' });
-          document.getElementById('cbRecibo').onclick = function () { abrirWhatsApp(c.telefono, recibo); };
+          ventana({ titulo: 'Pago registrado', html: '<p>' + esc(dinero(monto)) + ' de ' + esc(c.nombre) + '.</p>' +
+            (lineasReparto.length ? '<p class="sub">' + lineasReparto.map(esc).join('<br>') + '</p>' : '') +
+            (c.telefono ? '<button type="button" class="btn" id="cbRecibo">Enviar recibo a ' + esc(c.nombre) + ' por WhatsApp</button>' : '') +
+            '<button type="button" class="btn sec" id="cbListo">Listo</button>' });
+          var br = document.getElementById('cbRecibo');
+          if (br) br.onclick = function () { abrirWhatsApp(c.telefono, recibo); };
           document.getElementById('cbListo').onclick = function () { cerrarVentana(); };
         });
       }).catch(function (e) { enviando(b, false); avisarError(e); });
@@ -4667,8 +5639,8 @@
             c.lineas.push({ producto_id: x.producto_id, unidad: x.unidad, cantidad: x.cantidad, precio: x.precio, lote_id: '' });
           });
           estado.carrito = c; guardarCarrito();
-          history.replaceState({ p: 'ventas', n: 1, sub: 'vender' }, '');
-          mostrar({ p: 'ventas', n: 1, sub: 'vender' });
+          history.replaceState({ p: 'ventas', n: nivel(), sub: 'vender' }, '');
+          mostrar({ p: 'ventas', n: nivel(), sub: 'vender' });
         };
       });
       Array.prototype.forEach.call(caja.querySelectorAll('[data-cancelar]'), function (b) {
@@ -4688,9 +5660,9 @@
       var c = carrito();
       if (c.lineas.length && c.modo !== 'pedido') { avisar('Hay una venta en curso: termínala o empieza de nuevo en Vender.', true); return; }
       if (c.modo !== 'pedido') { estado.carrito = carritoNuevo('pedido'); guardarCarrito(); }
-      if (!puedeP('ventas', 'EDITAR')) { history.replaceState({ p: 'ventas', n: 1, sub: 'pedidos', capturar: true }, ''); apVender(caja, gen, st); return; }
-      history.replaceState({ p: 'ventas', n: 1, sub: 'vender' }, '');
-      mostrar({ p: 'ventas', n: 1, sub: 'vender' });
+      if (!puedeP('ventas', 'EDITAR')) { history.replaceState({ p: 'ventas', n: nivel(), sub: 'pedidos', capturar: true }, ''); apVender(caja, gen, st); return; }
+      history.replaceState({ p: 'ventas', n: nivel(), sub: 'vender' }, '');
+      mostrar({ p: 'ventas', n: nivel(), sub: 'vender' });
     };
     document.getElementById('pdTodos').onclick = function () { st.todos = !verTodos; recordar({ todos: st.todos }); apPedidos(caja, gen, st); };
     if (st.capturar && editar) { apVender(caja, gen, st); return; }
