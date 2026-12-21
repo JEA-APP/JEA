@@ -157,3 +157,12 @@
   .datos-guardados div { margin-bottom: 4px; }
   table.permisos button.celda { width: 100%; border: 1px solid var(--borde); background: #fff; border-radius: 6px; padding: 6px 4px; font-size: 14px; }
   table.permisos button.celda.cambiada { border-color: var(--acento); background: #eef7f3; font-weight: bold; }
+
+  /* v8: ventas */
+  .ve-secciones { margin: 0 -16px 10px; padding: 0 16px 4px; }
+  .total-venta { font-size: 18px; margin-top: 12px; }
+  .cliente-elegido { background: #eef7f3; border: 1px solid #b9e0cf; border-radius: 8px; padding: 10px; }
+  .nota-botones { margin: 8px 0; }
+  .nota-botones .btn { margin-top: 6px; }
+  .sugerencias li { cursor: pointer; }
+  ul.sub { margin: 4px 0 0; padding-left: 18px; }

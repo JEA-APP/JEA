@@ -6,8 +6,8 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v8';
-var VERSION_APP = '7';
+var VERSION = 'jea-v9';
+var VERSION_APP = '8';
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 /** Avisa a las pantallas abiertas que se está instalando una versión nueva. */
