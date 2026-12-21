@@ -25,11 +25,13 @@
   var FORMATO_URL = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,120}\/exec$/;
   var LECTURAS = { datosBase: true, listarProductos: true, listarUbicaciones: true, existencias: true, existenciasTodas: true, historialLote: true, listarLotes: true, listarMinimos: true,
     // v8: ventas (se ven sin señal con lo último guardado).
-    datosVentas: true, listarVentas: true, listarPedidos: true, estadoCuenta: true, detalleVenta: true };
+    datosVentas: true, listarVentas: true, listarPedidos: true, estadoCuenta: true, detalleVenta: true,
+    // v11: Por revisar, cargas de camioneta y entradas por recibir también se ven al instante con lo guardado.
+    porRevisar: true, listarCargas: true, listarPorRecibir: true };
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '10';
+  var VERSION_APP = '11';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -752,6 +754,7 @@
     if (!st || !st.p) return null;
     if (st.p === 'existencias') return Object.assign({}, st, { p: 'productos', modo: 'lotes' });
     if (st.p === 'catalogo') return Object.assign({}, st, { p: 'productos', modo: '' });
+    if (st.p === 'ventas' && (st.sub === 'facturar' || st.sub === 'mes')) return Object.assign({}, st, { p: 'facturacion' });
     return st;
   }
 
@@ -767,7 +770,9 @@
     marcarBarra(st);
     if (st.p === 'historial') return verHistorial(st.lote);
     ({ productos: vistaProductos, almacenes: vistaAlmacenes, almacen: vistaAlmacen, mover: vistaMover, conteo: vistaConteo, entradas: vistaEntradas,
-      revisar: vistaRevisar, ajustes: vistaAjustes, ventas: vistaVentas, mas: vistaMas }[st.p] || vistaProductos)(st);
+      revisar: vistaRevisar, ajustes: vistaAjustes, ventas: vistaVentas, mas: vistaMas,
+      // v11
+      facturacion: vistaFacturacion, surtir: vistaSurtir, descargar: vistaDescargar, recibir: vistaRecibir, pedidosprov: vistaPedidosProveedor }[st.p] || vistaProductos)(st);
   }
 
   /** Abre una pantalla hija (historial del lote, un almacén, mover desde un almacén…): Atrás regresa a donde estabas. */
@@ -817,7 +822,10 @@
     { id: 'notas', texto: 'Notas', ico: '🧾', st: { p: 'ventas', sub: 'notas' }, ver: function () { return puedeP('ventas', 'VER'); } },
     { id: 'clientes', texto: 'Clientes', ico: '👥', st: { p: 'ventas', sub: 'clientes' }, ver: function () { return puedeP('clientes', 'VER'); } },
     { id: 'pedidos', texto: 'Pedidos', ico: '📋', st: { p: 'ventas', sub: 'pedidos' }, ver: function () { return puedeP('pedidos', 'VER'); } },
-    { id: 'facturar', texto: 'Por facturar', ico: '🧮', st: { p: 'ventas', sub: 'facturar' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'facturar', texto: 'Por facturar', ico: '🧮', st: { p: 'facturacion', sub: 'facturar' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    // v11: Facturación aparte de Ventas (Por facturar y Cierre de mes), solo para quien factura.
+    { id: 'facturacion', texto: 'Facturación', ico: '📑', st: { p: 'facturacion' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'mes', texto: 'Cierre de mes', ico: '📆', st: { p: 'facturacion', sub: 'mes' }, ver: function () { return puedeP('facturar', 'VER'); } },
     { id: 'ruta', texto: 'Cierre de ruta', ico: '🚚', st: { p: 'ventas', sub: 'ruta' }, ver: function () { return puedeP('cierre_ruta', 'VER') || !!miCamioneta(); } },
     { id: 'ventas', texto: 'Ventas', ico: '💲', st: { p: 'ventas' }, ver: function () { return seccionesVentas().length > 0; } },
     { id: 'productos', texto: 'Productos', ico: '📦', st: { p: 'productos' }, ver: function () { return true; } },
@@ -836,7 +844,7 @@
     ADMINISTRATIVO: ['ventas', 'clientes', 'productos', 'facturar'],
     ADMIN: ['ventas', 'productos', 'almacenes', 'revisar']
   };
-  var ORDEN_RELLENO = ['ventas', 'vender', 'productos', 'almacenes', 'clientes', 'notas', 'revisar', 'ajustes'];
+  var ORDEN_RELLENO = ['ventas', 'vender', 'productos', 'almacenes', 'clientes', 'notas', 'facturacion', 'revisar', 'ajustes'];
 
   function destinoPorId(id) { return DESTINOS.filter(function (d) { return d.id === id; })[0] || null; }
   function stDe(x) {
@@ -847,7 +855,7 @@
   function mismoDestino(a, b) {
     a = a || {}; b = b || {};
     if (a.p !== b.p) return false;
-    if (a.p === 'ventas') return (a.sub || '') === (b.sub || '');
+    if (a.p === 'ventas' || a.p === 'facturacion') return (a.sub || '') === (b.sub || '');
     if (a.p === 'productos') return (a.modo || '') === (b.modo || '');
     return true;
   }
@@ -855,7 +863,7 @@
   function esInicio(st) {
     var ini = stInicio();
     if (!st || st.p !== ini.p) return false;
-    if (ini.p === 'ventas') return true; // los apartados de Ventas se cambian ahí mismo
+    if (ini.p === 'ventas' || ini.p === 'facturacion') return true; // los apartados se cambian ahí mismo
     return true; // Productos: cambiar entre "Productos y precios" y "Caducidades" se hace ahí mismo
   }
   function lista(v) { return String(v || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
@@ -910,9 +918,10 @@
       if (!escondido && mismoDestino(destinoPorId(b.dataset.destino).st, st)) escondido = b;
     });
     if (st) {
-      var padre = { historial: { p: 'productos' }, almacen: { p: 'almacenes' } }[st.p];
+      var padre = { historial: { p: 'productos' }, almacen: { p: 'almacenes' }, surtir: { p: 'almacenes' }, descargar: { p: 'almacenes' }, recibir: { p: 'almacenes' }, pedidosprov: { p: 'productos' } }[st.p];
       botones.forEach(function (b) { if (!activo && mismoDestino(destinoPorId(b.dataset.destino).st, st)) activo = b; });
       if (!activo && st.p === 'ventas') botones.forEach(function (b) { if (!activo && b.dataset.destino === 'ventas') activo = b; });
+      if (!activo && st.p === 'facturacion') botones.forEach(function (b) { if (!activo && (b.dataset.destino === 'facturacion' || b.dataset.destino === 'facturar')) activo = b; });
       if (!activo && (st.p === 'mover' || st.p === 'entradas' || st.p === 'conteo') && st.ub) padre = { p: 'almacenes' };
       if (!activo && padre) botones.forEach(function (b) { if (!activo && mismoDestino(destinoPorId(b.dataset.destino).st, padre)) activo = b; });
       if (!activo && st.p !== 'historial') activo = document.getElementById('menuMas');
@@ -1583,7 +1592,8 @@
         if (estado.dv) cargarDatosVentas().catch(function () {});
         return cargarExistencias(true).catch(function () {});
       }
-    }, function () { enviandoCola = false; }).then(function () { if (estado.repintar) estado.repintar(); });
+      // v11: solo se vuelve a dibujar si de verdad se envió algo (antes, cada toque con algo en la cola recargaba la pantalla).
+    }, function () { enviandoCola = false; }).then(function () { if (enviados && estado.repintar) estado.repintar(); });
   }
 
   /** Aviso de pendientes y problemas (arriba de Existencias). */
@@ -1676,6 +1686,8 @@
     caja.className = 'resurtir-sec';
     caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">' +
       '<span>⚠ Por resurtir</span> <span class="contador">' + (lista.length + faltan.length) + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
+      // v11: pedidos a proveedor (agrupados por proveedor habitual, con el último costo de cada uno): solo quien ve costos.
+      (puedeP('costos', 'VER') ? '<button type="button" class="btn-chico" id="exPedirProv">Pedir a proveedores</button>' : '') +
       (verResurtir ? '<div class="caja-desliza"><ul class="lista" id="exResLista">' + lista.map(function (x) {
         return '<li><strong>' + esc(x.p.nombre) + '</strong> <span class="sub">' + esc(x.p.sku) + '</span><div class="cant"><span>Hay: <b>' + cantidadTexto(x.total, x.p) + '</b></span><span>Mínimo: <b>' + cantidadTexto(x.min, x.p) + '</b></span></div></li>';
       }).join('') + faltan.map(function (f) {
@@ -1683,6 +1695,8 @@
         return '<li><strong>' + esc(f.nombre) + '</strong> <span class="sub">para pedidos</span><div class="cant"><span>Faltan: <b>' + cantidadTexto(f.faltan, p) + '</b></span><span class="sub">' + esc(f.pedidos.join(', ')) + '</span></div></li>';
       }).join('') + '</ul></div><p class="sub">Ya llegaron a su existencia mínima (sumando almacenes y camionetas)' + (faltan.length ? ', o faltan para surtir pedidos' : '') + '.</p>' : '');
     document.getElementById('exResBtn').onclick = function () { alCambiar(!verResurtir); };
+    var pp = document.getElementById('exPedirProv');
+    if (pp) pp.onclick = function () { abrir({ p: 'pedidosprov' }); };
   }
 
 
@@ -2033,7 +2047,9 @@
       var est = document.getElementById('exEstado');
       if (est) est.textContent = estado.ex ? (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal ? 'Existencias de ' + haceCuanto(estado.ex.t) : '') : 'Cargando existencias…';
       var res = resumenPorProducto();
-      listaPorBloques(document.getElementById('catLista'), document.getElementById('catMas'), lista, function (p) {
+      // v11: sin buscar, un catálogo grande se ve agrupado por categoría (grupos cerrados). Buscar y escanear buscan en todos.
+      var agrupar = !document.getElementById('catBus').value.trim() && !soloActualizados && lista.length > AGRUPAR_DESDE;
+      (agrupar ? listaAgrupada : listaPorBloques)(document.getElementById('catLista'), document.getElementById('catMas'), lista, function (p) {
         var pc = Number(p.piezas_caja) || 1;
         var min = verMinimos && estado.minimos ? estado.minimos[p.id] : null;
         var x = res ? res[p.id] : null;
@@ -2119,6 +2135,7 @@
     { k: 'precio_general', texto: 'Precio por pieza' }, { k: 'precio_caja_general', texto: 'Precio por caja' },
     { k: 'precio_sugerido', texto: 'Precio sugerido' },
     { k: 'marca', texto: 'Marca' }, { k: 'sustancia', texto: 'Sustancia activa' }, { k: 'concentracion', texto: 'Concentración' }, { k: 'forma', texto: 'Forma' },
+    { k: 'iva', texto: 'IVA', ver: function (v) { return v ? textoIva(v) : 'El de su categoría'; } },
     { k: 'requiere_lote', texto: 'Lleva lote', ver: function (v) { return SI_NO[v] || v; } },
     { k: 'activo', texto: 'Activo', ver: function (v) { return SI_NO[v] || v; } }
   ];
@@ -2200,6 +2217,9 @@
         '<div id="fpPrecios" class="sub"></div>' +
         '<details id="fpMas"' + (detallesAbiertos ? ' open' : '') + '><summary>Más detalles</summary>' +
           '<label for="fpCategoria">Categoría</label><select id="fpCategoria" name="categoria">' + opcionesCategoria(p.categoria || '') + '</select>' +
+          // v11: IVA (los precios ya lo incluyen). Vacío = el de su categoría.
+          '<label for="fpIva">IVA</label><select id="fpIva" name="iva">' + opcionesIva(p.iva || '', p.categoria || '') + '</select>' +
+          '<p class="sub" id="fpIvaAyuda">Los precios ya incluyen IVA. Confírmalo con tu contador: medicamentos suelen ir en 0 % y material de curación en 16 %.</p>' +
           '<label for="fpSku">Clave (SKU)</label><input id="fpSku" name="sku" maxlength="40" autocapitalize="characters" value="' + esc(p.sku || '') + '" placeholder="Se genera sola">' +
           '<div id="fpSkuAuto" class="clave-auto"></div>' +
           '<label for="fpPresentacion">' + esc(TEXTO_PRESENTACION) + '</label><input id="fpPresentacion" name="presentacion" maxlength="80" list="dlPresentacion" value="' + esc(p.presentacion || '') + '" placeholder="Ej.: caja con 100 piezas">' +
@@ -2649,6 +2669,11 @@
       { id: 'entradas', texto: 'Entradas', ayuda: 'Mercancía que llega (factura XML o a mano)', ver: puedeP('entradas', 'EDITAR') },
       { id: 'conteo', texto: 'Conteo', ayuda: 'Lo que hay físicamente de un lote', ver: puedeP('contar', 'EDITAR') }
     ].filter(function (a) { return a.ver; });
+    // v11: camioneta: surtirla (Almacén) y descargarla (su vendedor o Almacén).
+    var esCam = u.tipo === 'CAMIONETA';
+    var esPropia = esCam && !!miCamioneta() && miCamioneta().id === u.id && rolEf() !== 'ADMIN' && rolEf() !== 'ALMACEN';
+    if (esCam && puedeP('mover', 'EDITAR')) acciones.push({ id: 'surtir', texto: 'Surtir camioneta', ayuda: 'Lo vendido desde la última carga y lo que está bajo su mínimo' });
+    if (esCam && (esPropia || puedeP('mover', 'EDITAR'))) acciones.push({ id: 'descargar', texto: 'Descargar camioneta', ayuda: 'Escanea lo que deja en el almacén; el almacén lo recibe' });
     var vehiculo = [u.modelo, u.placas ? 'placas ' + u.placas : ''].filter(Boolean).join(' · ');
     $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Almacenes</button>' +
       '<h2>' + esc(u.nombre) + '</h2><div class="sub">' + esc([NOMBRE_TIPO[u.tipo] || u.tipo, vehiculo, u.responsable ? 'Responsable: ' + u.responsable : ''].filter(Boolean).join(' · ')) + '</div>' +
@@ -2656,12 +2681,14 @@
         return '<button type="button" class="alm-accion" data-accion="' + a.id + '"><strong>' + esc(a.texto) + '</strong><span class="sub">' + esc(a.ayuda) + '</span></button>';
       }).join('') + '</div>' +
       (puedeP('almacenes', 'EDITAR') ? '<button type="button" class="btn sec" id="almEditar">Editar datos de este almacén</button>' : '') +
+      '<div id="almPendientes"></div>' +
       '<h3>Lo que hay aquí</h3><div class="panel">' + buscador('almBus', 'almEsc', st.q || '', 'Buscar en este almacén') + '</div>' +
       '<ul id="almProd" class="lista"><li>Cargando…</li></ul><div id="almMas"></div>';
     document.getElementById('volver').onclick = function () { regresar('almacenes'); };
     Array.prototype.forEach.call(document.querySelectorAll('.alm-accion'), function (b) {
-      b.onclick = function () { abrir({ p: b.dataset.accion, ub: u.id }); };
+      b.onclick = function () { abrir(b.dataset.accion === 'surtir' || b.dataset.accion === 'descargar' ? { p: b.dataset.accion, id: u.id } : { p: b.dataset.accion, ub: u.id }); };
     });
+    pintarPendientesAlmacen(u, gen, esPropia);
     var be = document.getElementById('almEditar');
     if (be) be.onclick = function () { formUbicacion(u.id, function () { if (vigente(gen)) mostrar(history.state); }); };
     function pintar() {
@@ -2925,7 +2952,9 @@
 
   function entradaNueva() {
     var general = estado.ubicaciones.filter(function (u) { return u.tipo === 'GENERAL' && u.activo === 'SI'; })[0];
-    return { factura: null, ubicacion_id: general ? general.id : '', clase: 'F', nota: '', lineas: [], yaRegistrada: null, ultimo: -1 };
+    return { factura: null, ubicacion_id: general ? general.id : '', clase: 'F', nota: '', lineas: [], yaRegistrada: null, ultimo: -1,
+      // v11: recibir después (otra persona escanea al recibir), pedido al proveedor, factura capturada a mano.
+      despues: false, pedido: null, pedidos: [], manual: { proveedor: '', folio: '', fecha: '' }, repetida: null };
   }
 
   var MES_NUM = { ENE: 1, JAN: 1, FEB: 2, MAR: 3, ABR: 4, APR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8, AUG: 8, SEP: 9, SET: 9, OCT: 10, NOV: 11, DIC: 12, DEC: 12 };
@@ -2966,7 +2995,7 @@
     if (!comp) throw error('El archivo no es una factura CFDI.');
     var tipo = at(comp, 'TipoDeComprobante');
     if (tipo && tipo !== 'I') throw error('Esta factura no es de ingreso (puede ser nota de crédito, pago o traslado). No se usa para entradas.');
-    var em = uno('Emisor'), tfd = uno('TimbreFiscalDigital');
+    var em = uno('Emisor'), tfd = uno('TimbreFiscalDigital'), rec = uno('Receptor');
     var conceptos = Array.prototype.filter.call(doc.getElementsByTagNameNS('*', 'Concepto'), function (c) {
       return c.parentNode && c.parentNode.localName === 'Conceptos';
     });
@@ -2979,6 +3008,7 @@
       moneda: at(comp, 'Moneda'),
       emisor_rfc: at(em, 'Rfc').toUpperCase(),
       emisor_nombre: at(em, 'Nombre'),
+      receptor_rfc: at(rec, 'Rfc').toUpperCase(),
       conceptos: conceptos.map(function (c) {
         return {
           noid: at(c, 'NoIdentificacion'), cantidad: Number(at(c, 'Cantidad')) || 0,
@@ -3010,7 +3040,9 @@
     return {
       producto_id: lig.producto_id, sugeridos: lig.sugeridos, descripcion: c.descripcion.slice(0, 200), noid: c.noid,
       lote: lc.lote.slice(0, 40), caducidad: lc.caducidad, cajas: enCaja ? n : 0, piezas: enCaja ? 0 : n, decimal: c.cantidad !== Math.round(c.cantidad),
-      valor: c.valor, porCaja: enCaja, t: 0
+      valor: c.valor, porCaja: enCaja, t: 0,
+      // v11: lo que dice la factura (para el cotejo con lo que llega) y la clave del concepto (para recordar qué producto es).
+      fCajas: enCaja ? n : 0, fPiezas: enCaja ? 0 : n, concepto: (c.noid || c.descripcion || '').slice(0, 200)
     };
   }
 
@@ -3043,6 +3075,7 @@
       '<input id="enXml" type="file" accept=".xml,text/xml,application/xml">' +
       '<p class="sub">Elige el archivo .xml que mandó el proveedor. PDF o foto de la factura todavía no; esos se capturan a mano abajo.</p>' +
       '<div id="enFactura"></div></div>' +
+      '<div class="panel" id="enManual"></div>' +
       '<div class="panel"><div class="fila"><div><label for="enUb">Entra a</label><select id="enUb">' + opcionesUbicaciones(entrada.ubicacion_id) + '</select></div>' +
       '<div><label for="enClase">Inventario</label><select id="enClase">' + opciones(clases, entrada.clase) + '</select></div></div>' +
       '<label for="enBus">Agregar producto a mano</label>' + buscador('enBus', 'enEsc', '', 'Buscar o escanear para agregar') +
@@ -3063,7 +3096,48 @@
         '<div class="sub">Factura ' + esc(fa.serie_folio || 's/folio') + ' · ' + esc(fechaHora(fa.fecha)) + ' · ' + fa.conceptos.length + (fa.conceptos.length === 1 ? ' concepto' : ' conceptos') +
         (verCostos && fa.total ? ' · Total ' + esc(dinero(fa.total)) + (fa.moneda && fa.moneda !== 'MXN' ? ' ' + esc(fa.moneda) : '') : '') + '</div></div>' +
         (entrada.yaRegistrada ? '<div class="conflicto" role="alert"><strong>Esta factura ya se registró' + (entrada.yaRegistrada.fecha ? ' el ' + esc(fechaHora(entrada.yaRegistrada.fecha)) : '') +
-          (entrada.yaRegistrada.folio ? ' (folio ' + esc(entrada.yaRegistrada.folio) + ')' : '') + '.</strong> No se puede sumar dos veces.</div>' : '');
+          (entrada.yaRegistrada.folio ? ' (folio ' + esc(entrada.yaRegistrada.folio) + ')' : '') + '.</strong> No se puede sumar dos veces.</div>' : '') +
+        // v11: ¿de qué pedido al proveedor es? (cotejo de tres vías: pedido, factura y lo que llegó)
+        (entrada.pedidos.length ? '<label for="enPedido">¿Es de un pedido a este proveedor?</label><select id="enPedido"><option value="">No es de un pedido</option>' + entrada.pedidos.map(function (pp) {
+          return '<option value="' + esc(pp.id) + '"' + (entrada.pedido && entrada.pedido.id === pp.id ? ' selected' : '') + '>' + esc(pp.folio) + ' · ' + esc(fechaHora(pp.fecha)) + ' · ' + pp.renglones.length + (pp.renglones.length === 1 ? ' producto' : ' productos') + '</option>';
+        }).join('') + '</select>' : '') +
+        '<label class="casilla"><input type="checkbox" id="enDespues"' + (entrada.despues ? ' checked' : '') + '> Lo recibe otra persona: guardar la factura y escanear lo que llegue al recibir (almacén o el vendedor de la camioneta)</label>' +
+        (entrada.despues ? '' : '<div class="acciones"><button type="button" class="btn-chico" id="enTodo">Llegó todo completo</button><button type="button" class="btn-chico" id="enCotejar">Cotejar escaneando (empieza en 0)</button></div>' +
+          '<p class="sub">Cada renglón dice cuánto trae la factura. Escanea lo que llegó: verde cuadra, rojo falta o sobra (queda en Por revisar y la factura se retiene).</p>');
+      var sp = document.getElementById('enPedido');
+      if (sp) sp.onchange = function () { entrada.pedido = entrada.pedidos.filter(function (x) { return x.id === sp.value; })[0] || null; pintarLineas(); };
+      document.getElementById('enDespues').onchange = function () { entrada.despues = this.checked; pintarFactura(); pintarLineas(); };
+      var bt = document.getElementById('enTodo');
+      if (bt) bt.onclick = function () { entrada.lineas.forEach(function (l) { if (esDeFactura(l)) { l.cajas = l.fCajas; l.piezas = l.fPiezas; } }); pintarLineas(); };
+      var bc = document.getElementById('enCotejar');
+      if (bc) bc.onclick = function () { entrada.lineas.forEach(function (l) { if (esDeFactura(l)) { l.cajas = 0; l.piezas = 0; } }); avisar('Escanea lo que llegó: cada código suma.'); pintarLineas(); };
+    }
+
+    /** v11: factura capturada a mano (sin XML): proveedor y número, para avisar si ya se registró. */
+    function pintarManual() {
+      var caja = document.getElementById('enManual');
+      if (!caja) return;
+      if (entrada.factura) { caja.className = 'oculto'; caja.innerHTML = ''; return; }
+      caja.className = 'panel';
+      var m = entrada.manual;
+      caja.innerHTML = '<details' + (m.proveedor || m.folio ? ' open' : '') + '><summary>Factura a mano (opcional)</summary>' +
+        '<div class="fila"><div><label for="enMProv">Proveedor</label><input id="enMProv" maxlength="200" value="' + esc(m.proveedor) + '"></div>' +
+        '<div><label for="enMFolio">Número de factura</label><input id="enMFolio" maxlength="40" value="' + esc(m.folio) + '"></div></div>' +
+        '<label for="enMFecha">Fecha de la factura</label><input id="enMFecha" type="date" value="' + esc(m.fecha) + '">' +
+        '<div id="enMAviso"></div></details>';
+      function revisar() {
+        m.proveedor = document.getElementById('enMProv').value.trim(); m.folio = document.getElementById('enMFolio').value.trim(); m.fecha = document.getElementById('enMFecha').value;
+        entrada.repetida = null;
+        document.getElementById('enMAviso').innerHTML = '';
+        if (!m.proveedor || !m.folio) return;
+        llamar('revisarFactura', { serie_folio: m.folio, emisor_nombre: m.proveedor }).then(function (r) {
+          if (!vigente(gen) || !r || !r.registrada) return;
+          entrada.repetida = r;
+          var a = document.getElementById('enMAviso');
+          if (a) a.innerHTML = '<div class="conflicto" role="alert"><strong>Ya hay una entrada de ese proveedor con la factura ' + esc(r.serie_folio || m.folio) + '</strong> (folio ' + esc(r.folio) + ', ' + esc(fechaHora(r.fecha)) + '). Revisa que no sea la misma.</div>';
+        }).catch(function () {});
+      }
+      ['enMProv', 'enMFolio', 'enMFecha'].forEach(function (id) { document.getElementById(id).onchange = revisar; });
     }
 
     function pintarLineas() {
@@ -3084,7 +3158,19 @@
           var s = productoPorId(id);
           return s ? '<button type="button" class="enlace" data-i="' + i + '" data-usar="' + esc(id) + '">' + esc(s.nombre) + '</button>' : '';
         }).join(' · ') + '</div>' : '';
-        return '<li class="renglon' + (p ? '' : ' falta') + (i === entrada.ultimo ? ' reciente' : '') + '" data-renglon="' + i + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong>' +
+        var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+        var ped = pedidoDe(l, i);
+        var llego = piezasLinea(l);
+        var cuadra = fac || ped ? (fac ? llego === fac : true) && (ped ? ped === (fac || llego) : true) : null;
+        var cot = fac || ped ? '<div class="cotejo ' + (cuadra ? 'cuadra' : 'no-cuadra') + '" id="enCot' + i + '">' + (fac ? 'Factura: <b>' + fac + '</b> piezas' : '') + (ped ? (fac ? ' · ' : '') + 'Pedido: <b>' + ped + '</b>' : '') +
+          (entrada.despues ? '' : ' · Llegó: <b>' + llego + '</b> ' + (cuadra ? '✓' : '✗')) + '</div>' : '';
+        if (entrada.despues) {
+          return '<li class="renglon' + (p ? '' : ' falta') + '" data-renglon="' + i + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong></div>' +
+            (l.descripcion ? '<div class="sub">Factura: ' + esc(l.descripcion) + (l.noid ? ' (' + esc(l.noid) + ')' : '') + '</div>' : '') +
+            '<div class="producto-elegido">' + (p ? '<strong>' + esc(p.nombre) + '</strong> <span class="sub">' + esc(p.sku) + '</span>' : '<b class="error-txt">Falta elegir el producto</b>') +
+            ' <button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">' + (p ? 'Cambiar' : 'Elegir producto') + '</button></div>' + sug + cot + '</li>';
+        }
+        return '<li class="renglon' + (p ? '' : ' falta') + (i === entrada.ultimo ? ' reciente' : '') + (cuadra === false ? ' no-cuadra' : (cuadra ? ' cuadra' : '')) + '" data-renglon="' + i + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong>' +
           '<span>' + (p ? '<button type="button" class="enlace" data-i="' + i + '" data-otro="1">Otro lote</button> · ' : '') +
           '<button type="button" class="enlace" data-i="' + i + '" data-quitar="1" aria-label="Quitar renglón ' + (i + 1) + '">Quitar</button></span></div>' +
           (l.descripcion ? '<div class="sub">Factura: ' + esc(l.descripcion) + (l.noid ? ' (' + esc(l.noid) + ')' : '') + '</div>' : '') +
@@ -3094,7 +3180,7 @@
           '<div><label>Caducidad</label><input data-i="' + i + '" data-campo="caducidad" type="date" value="' + esc(l.caducidad) + '"></div></div>' +
           '<div class="sub" id="enSinLote' + i + '">' + (sinLote ? 'Sin lote: se guarda igual y queda en "Por revisar" para ponérselo después.' : '') + '</div>' +
           cantidades +
-          '<div class="sub" id="enPz' + i + '">' + (pc > 1 ? '= ' + piezasLinea(l) + ' piezas' : '') + '</div>' +
+          '<div class="sub" id="enPz' + i + '">' + (pc > 1 ? '= ' + piezasLinea(l) + ' piezas' : '') + '</div>' + cot +
           (l.decimal ? '<div class="sub error-txt">La factura trae una cantidad con decimales; revisa la cantidad.</div>' : '') +
           (verCostos && l.valor ? '<div class="sub">Costo en factura: ' + esc(dinero(costoPieza(l))) + ' por pieza</div>' : '') + '</li>';
       }).join('');
@@ -3112,6 +3198,7 @@
           if (pz) pz.textContent = p && Number(p.piezas_caja) > 1 ? '= ' + piezasLinea(l) + ' piezas' : '';
           var sl = document.getElementById('enSinLote' + i);
           if (sl && el.dataset.campo === 'lote') sl.textContent = p && p.requiere_lote === 'SI' && !String(l.lote || '').trim() ? 'Sin lote: se guarda igual y queda en "Por revisar" para ponérselo después.' : '';
+          if (numero) pintarCotejo(i);
           pintarTotal();
         };
       });
@@ -3136,6 +3223,27 @@
         b.onclick = function () { elegirProducto(Number(b.dataset.i)); };
       });
       pintarTotal();
+    }
+
+    /** v11: ¿el renglón viene de la factura? (tiene lo que dice la factura) */
+    function esDeFactura(l) { return !!(entrada.factura && (Number(l.fCajas) || Number(l.fPiezas))); }
+    /** Piezas del pedido para este renglón (el primer renglón de cada producto lleva lo pedido). */
+    function pedidoDe(l, i) {
+      if (!entrada.pedido || !l.producto_id) return 0;
+      for (var k = 0; k < i; k++) if (entrada.lineas[k].producto_id === l.producto_id) return 0;
+      var r = entrada.pedido.renglones.filter(function (x) { return x.producto_id === l.producto_id; })[0];
+      return r ? Number(r.piezas) || 0 : 0;
+    }
+    /** Vuelve a pintar el cotejo de un renglón sin redibujar la lista (para no perder lo que se escribe). */
+    function pintarCotejo(i) {
+      var l = entrada.lineas[i], el = document.getElementById('enCot' + i), li = document.querySelector('#enLineas li[data-renglon="' + i + '"]');
+      if (!l || !el) return;
+      var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+      var ped = pedidoDe(l, i), llego = piezasLinea(l);
+      var cuadra = (fac ? llego === fac : true) && (ped ? ped === (fac || llego) : true);
+      el.className = 'cotejo ' + (cuadra ? 'cuadra' : 'no-cuadra');
+      el.innerHTML = (fac ? 'Factura: <b>' + fac + '</b> piezas' : '') + (ped ? (fac ? ' · ' : '') + 'Pedido: <b>' + ped + '</b>' : '') + ' · Llegó: <b>' + llego + '</b> ' + (cuadra ? '✓' : '✗');
+      if (li) { li.classList.toggle('cuadra', cuadra); li.classList.toggle('no-cuadra', !cuadra); }
     }
 
     function pintarTotal() {
@@ -3262,7 +3370,8 @@
       l.t = Date.now();
       entrada.ultimo = i;
       pintarLineas();
-      avisar(p.nombre + ': ' + piezasLinea(l) + ' piezas en el renglón ' + (i + 1) + '.');
+      var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+      avisar(p.nombre + ': ' + piezasLinea(l) + (fac ? ' de ' + fac : '') + ' piezas en el renglón ' + (i + 1) + '.');
     }
     document.getElementById('enBus').oninput = function () {
       var q = this.value;
@@ -3304,8 +3413,26 @@
         entrada.lineas = fa.conceptos.map(lineaDeConcepto);
         pintarFactura();
         pintarLineas();
+        entrada.pedidos = []; entrada.pedido = null; entrada.despues = false;
+        pintarManual();
         var ligados = entrada.lineas.filter(function (l) { return l.producto_id; }).length;
         avisar('Factura leída: ' + ligados + ' de ' + entrada.lineas.length + ' renglones ya tienen producto.');
+        // v11: lo que se ligó antes con este proveedor y sus pedidos abiertos.
+        if (fa.emisor_rfc) llamar('ligasProveedor', { rfc: fa.emisor_rfc }).then(function (r) {
+          if (!vigente(gen) || entrada.factura !== fa || !r) return;
+          var mapa = {};
+          (r.ligas || []).forEach(function (x) { mapa[x[0]] = x[1]; });
+          var n = 0;
+          entrada.lineas.forEach(function (l) {
+            var pid = mapa[claveConcepto(l.concepto)];
+            if (!l.producto_id && pid && productoPorId(pid)) { l.producto_id = pid; l.sugeridos = []; n++; }
+          });
+          entrada.pedidos = r.pedidos || [];
+          if (entrada.pedidos.length === 1) entrada.pedido = entrada.pedidos[0];
+          pintarFactura();
+          pintarLineas();
+          if (n) avisar('Se ligaron ' + n + (n === 1 ? ' renglón' : ' renglones') + ' como la última vez con este proveedor.');
+        }).catch(function () {});
         if (fa.uuid) llamar('revisarFactura', { uuid: fa.uuid }).then(function (r) {
           if (!vigente(gen) || entrada.factura !== fa) return;
           entrada.yaRegistrada = r && r.registrada ? r : null;
@@ -3324,22 +3451,41 @@
       for (var i = 0; i < entrada.lineas.length; i++) {
         var l = entrada.lineas[i], p = productoPorId(l.producto_id);
         if (!p) return avisar('Renglón ' + (i + 1) + ': falta elegir el producto.', true);
-        if (!piezasLinea(l)) return avisar('Renglón ' + (i + 1) + ': falta la cantidad.', true);
+        // v11: un renglón de la factura puede quedar en 0 (no llegó): cuenta en el cotejo.
+        if (!piezasLinea(l) && !esDeFactura(l) && !entrada.despues) return avisar('Renglón ' + (i + 1) + ': falta la cantidad.', true);
       }
+      if (!entrada.despues && !entrada.lineas.some(function (x) { return piezasLinea(x) > 0; })) return avisar('No llegó nada: escribe o escanea lo que llegó, o marca que lo recibe otra persona.', true);
       var fa = entrada.factura || {};
       var lineas = entrada.lineas.map(function (l) {
         var p = productoPorId(l.producto_id);
         var pc = Number(p.piezas_caja) || 1;
-        return { producto_id: l.producto_id, lote: String(l.lote || '').trim(), caducidad: l.caducidad || '', cajas: pc > 1 ? Number(l.cajas) || 0 : 0,
+        var x = { producto_id: l.producto_id, lote: String(l.lote || '').trim(), caducidad: l.caducidad || '', cajas: pc > 1 ? Number(l.cajas) || 0 : 0,
           piezas: (Number(l.piezas) || 0) + (pc > 1 ? 0 : Number(l.cajas) || 0), costo_unit: costoPieza(l), descripcion: l.descripcion || '' };
+        if (esDeFactura(l)) x.piezas_factura = piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas });
+        var ped = pedidoDe(l, entrada.lineas.indexOf(l));
+        if (ped) x.piezas_pedido = ped;
+        if (l.concepto) x.concepto = l.concepto;
+        if (entrada.despues) { x.cajas = 0; x.piezas = 0; x.lote = ''; x.caducidad = ''; }
+        return x;
       });
       var datos = { ubicacion_id: entrada.ubicacion_id, clase: entrada.clase, nota: entrada.nota, lineas: JSON.stringify(lineas) };
       if (entrada.factura) {
         datos.uuid = fa.uuid; datos.serie_folio = fa.serie_folio; datos.fecha_factura = fa.fecha;
         datos.emisor_rfc = fa.emisor_rfc; datos.emisor_nombre = fa.emisor_nombre; datos.total = fa.total;
+        datos.receptor_rfc = fa.receptor_rfc || ''; datos.total_texto = fa.total;
+        if (entrada.despues) datos.recibir_despues = true;
+        if (entrada.pedido) datos.pedido_prov_id = entrada.pedido.id;
+      } else if (entrada.manual.proveedor || entrada.manual.folio) {
+        datos.emisor_nombre = entrada.manual.proveedor; datos.serie_folio = entrada.manual.folio; datos.fecha_factura = entrada.manual.fecha;
       }
+      guardarEntrada(b, datos);
+    };
+
+    /** Guarda la entrada; si es una factura a mano repetida, pregunta antes de guardarla de todos modos. */
+    function guardarEntrada(b, datos) {
       enviando(b, true);
       llamar('registrarEntrada', datos).then(function (r) {
+        var sat = !!r.verificar_sat, idEnt = r.entrada_id;
         entrada = entradaNueva();
         cargarExistencias(true).catch(function () {});
         if (!vigente(gen)) { avisar('Entrada guardada. Folio ' + r.folio + '.'); return; }
@@ -3347,22 +3493,50 @@
         document.getElementById('enRes').innerHTML = '<div class="resumen">Entrada guardada. Folio ' + esc(r.folio) + ': ' + esc(r.renglones) + (r.renglones === 1 ? ' renglón, ' : ' renglones, ') +
           esc(r.piezas) + ' piezas' + (r.lotes_nuevos ? ', ' + esc(r.lotes_nuevos) + (r.lotes_nuevos === 1 ? ' lote nuevo' : ' lotes nuevos') : '') + '.' +
           (r.sin_lote ? ' ' + esc(r.sin_lote) + (r.sin_lote === 1 ? ' renglón quedó' : ' renglones quedaron') + ' sin lote: están en "Por revisar".' : '') + '</div>' +
-          '<div id="enCostos"></div>';
+          (r.estado === 'POR_RECIBIR' ? '<div class="nota-caja">Factura guardada <b>por recibir</b>: no sumó existencias. Quien reciba la mercancía la escanea en ' + esc(nombreUbicacion(datos.ubicacion_id)) + ' (Almacenes) o en Por revisar.</div>' : '') +
+          (r.cotejo === 'CUADRA' ? '<div class="resumen cuadra">Cotejo: todo cuadra con la factura' + (datos.pedido_prov_id ? ' y el pedido' : '') + '.</div>' : '') +
+          (r.cotejo === 'DIFERENCIA' ? '<div class="conflicto"><strong>Cotejo con diferencias</strong> (la factura queda retenida y en Por revisar):<ul>' + (r.diferencias || []).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul></div>' : '') +
+          (r.no_es_nuestra ? '<div class="conflicto">Esta factura no viene a nuestro RFC (el de Ajustes). Revísala con el proveedor.</div>' : '') +
+          '<div id="enSat"></div><div id="enCostos"></div>';
         pintarCostosFactura(document.getElementById('enCostos'), r);
         avisar('Entrada guardada.');
-      }).catch(function (e) { enviando(b, false); avisarError(e); });
-    };
+        // v11: se verifica con el SAT sin hacer esperar (si no contesta, se reintenta cada hora y sale en Por revisar).
+        if (sat) {
+          var caja = document.getElementById('enSat');
+          if (caja) caja.innerHTML = '<p class="sub">Verificando la factura con el SAT…</p>';
+          llamar('verificarSat', { entrada_id: idEnt }).then(function (v) {
+            var c2 = document.getElementById('enSat');
+            if (c2) c2.innerHTML = htmlSat(v.sat_estado);
+          }).catch(function () { var c2 = document.getElementById('enSat'); if (c2) c2.innerHTML = htmlSat('SIN_VERIFICAR'); });
+        }
+      }).catch(function (e) {
+        enviando(b, false);
+        if (e && e.codigo === 'CONFLICTO' && e.actual && e.actual.repetida) {
+          var cuerpo = ventana({ titulo: '¿Factura repetida?', html: '<p>' + esc(errorTexto(e)) + '</p><p class="sub">Si es otra factura con el mismo número, guárdala de todos modos.</p>' +
+            '<div class="fila botones"><button type="button" class="btn sec" id="rpNo">No guardar</button><button type="button" class="btn" id="rpSi">Guardar de todos modos</button></div>' });
+          document.getElementById('rpNo').onclick = function () { cerrarVentana(); };
+          document.getElementById('rpSi').onclick = function () { cerrarVentana(false, function () { datos.repetida_ok = true; guardarEntrada(b, datos); }); };
+          return cuerpo;
+        }
+        avisarError(e);
+      });
+    }
 
     pintarFactura();
+    pintarManual();
     pintarLineas();
     estado.repintar = pintarLineas;
+    if (!estado.sinSenal) llamar('reintentarSat').catch(function () {});
     llamar('listarEntradas').then(function (r) {
       if (!vigente(gen)) return;
       document.getElementById('enUltimas').innerHTML = r.length ? r.map(function (x) {
-        return '<li><strong>Folio ' + esc(x.folio) + '</strong> <span class="sub">' + esc(fechaHora(x.fecha)) + '</span>' +
+        return '<li class="clic" data-entrada="' + esc(x.id || '') + '"><strong>Folio ' + esc(x.folio) + '</strong> <span class="sub">' + esc(fechaHora(x.fecha)) + '</span>' +
           '<div class="sub">' + esc(x.almacen) + ' · ' + (x.clase === 'NF' ? 'No facturado' : 'Facturado') + ' · ' + esc(x.renglones) + (Number(x.renglones) === 1 ? ' renglón' : ' renglones') +
-          (x.serie_folio ? ' · Factura ' + esc(x.serie_folio) : (x.con_factura ? ' · Con factura' : ' · A mano')) + ' · ' + esc(x.usuario) + '</div></li>';
+          (x.serie_folio ? ' · Factura ' + esc(x.serie_folio) : (x.con_factura ? ' · Con factura' : ' · A mano')) + ' · ' + esc(x.usuario) + '</div>' + etiquetasEntrada(x) + '</li>';
       }).join('') : '<li>Sin entradas todavía.</li>';
+      Array.prototype.forEach.call(document.querySelectorAll('#enUltimas li[data-entrada]'), function (li) {
+        if (li.dataset.entrada) li.onclick = function () { detalleEntrada(li.dataset.entrada); };
+      });
     }).catch(function (e) { if (vigente(gen)) document.getElementById('enUltimas').innerHTML = '<li>' + esc(errorTexto(e)) + '</li>'; });
   }
 
@@ -3433,7 +3607,14 @@
     costos: { titulo: 'Costo de factura distinto', ayuda: 'El costo de la última factura no es el del catálogo.' },
     fotos: { titulo: 'Entradas por foto o PDF sin confirmar', ayuda: 'Entradas capturadas de una foto o PDF que falta confirmar.' },
     sugerido: { titulo: 'Precio sugerido con poca ganancia', ayuda: 'A precio sugerido la ganancia queda abajo del margen mínimo. Es solo un aviso: no limita el precio.' },
-    ventas: { titulo: 'Ventas sin señal por revisar', ayuda: 'Ventas hechas sin señal que se registraron, pero con algo que revisar (faltó existencia, precio abajo del mínimo, crédito o existencia mínima).' }
+    ventas: { titulo: 'Ventas sin señal por revisar', ayuda: 'Ventas hechas sin señal que se registraron, pero con algo que revisar (faltó existencia, precio abajo del mínimo, crédito o existencia mínima).' },
+    // v11
+    atrasados: { titulo: 'Clientes muy atrasados', ayuda: 'Clientes con una nota vencida hace 30 días o más. Primero el más atrasado.' },
+    solicitudes: { titulo: 'Cancelaciones y devoluciones por aprobar', ayuda: 'Las pide el vendedor con su motivo. Al aprobar, la mercancía regresa a su lote y se abona al cliente.' },
+    cotejo: { titulo: 'Facturas con diferencias', ayuda: 'Lo que llegó no cuadra con la factura (o con el pedido). La factura queda retenida en cuentas por pagar hasta resolverla.' },
+    sat: { titulo: 'Facturas de compra con el SAT', ayuda: 'Facturas canceladas, que el SAT no encuentra, que no vienen a nuestro RFC o que no se han podido verificar (se reintenta cada hora).' },
+    por_recibir: { titulo: 'Mercancía por recibir', ayuda: 'Facturas cargadas que falta escanear al recibir (en el almacén o en la camioneta).' },
+    cargas: { titulo: 'Cargas de camioneta', ayuda: 'Descargas que el almacén tiene que recibir y surtidos que llegaron con diferencias.' }
   };
 
   function vistaRevisar() {
@@ -3441,20 +3622,29 @@
     var editar = puedeP('revisar', 'EDITAR');
     var editarProd = puedeP('productos', 'EDITAR');
     var editarCostos = puedeP('costos', 'EDITAR');
-    $vista.innerHTML = '<h2>Por revisar</h2><div id="rvCuerpo"><p>Cargando…</p></div>';
+    $vista.innerHTML = '<h2>Por revisar</h2><div id="rvEstado" class="sub estado-datos" role="status"></div><div id="rvCuerpo"><p>Cargando…</p></div>';
     var datos = null;
+    // v11: las facturas que el SAT no pudo verificar se reintentan (el servidor lo hace como mucho una vez por hora).
+    if (!estado.sinSenal) llamar('reintentarSat').then(function (r) { if (r && r.reintentadas && vigente(gen)) cargar(); }).catch(function () {});
     function contador(total) {
       var b = document.querySelector('#menu button[data-vista=revisar]');
       if (b) b.textContent = total ? 'Revisar (' + total + ')' : 'Revisar';
     }
     function cargar() {
+      // v11: lo guardado en el teléfono se ve al instante y se actualiza por detrás.
+      var g = !datos ? leer(claveCache('porRevisar', {})) : null;
+      var est = document.getElementById('rvEstado');
+      if (g && g.data) { datos = g.data; pintar(); if (est) est.textContent = 'Lista de ' + haceCuanto(g.fecha) + ' · actualizando…'; }
       return llamar('porRevisar').then(function (r) {
         if (!vigente(gen)) return;
         datos = r;
         contador(r.total);
         pintar();
+        var e2 = document.getElementById('rvEstado');
+        if (e2) e2.textContent = estado.sinSenal && g ? 'Sin señal: lista de ' + haceCuanto(g.fecha) + '.' : '';
       }).catch(function (e) {
         if (!vigente(gen)) return;
+        if (datos) { var e3 = document.getElementById('rvEstado'); if (e3) e3.textContent = 'No se pudo actualizar: ' + errorTexto(e); return; }
         document.getElementById('rvCuerpo').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p><button type="button" class="btn sec" id="rvOtraVez">Intentar otra vez</button>';
         document.getElementById('rvOtraVez').onclick = cargar;
       });
@@ -3486,6 +3676,31 @@
           '<ul class="sub">' + x.alertas.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>';
         acciones = (puedeP('ventas', 'VER') ? '<button type="button" class="btn-chico" data-accion="nota" data-i="' + i + '">Ver nota</button>' : '') +
           (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '');
+      } else if (tipo === 'atrasados') {
+        cuerpo = '<strong>' + esc(x.nombre) + '</strong><div class="sub">Vencido <b>' + esc(dinero(x.vencido)) + '</b> · ' + esc(x.dias) + ' días de atraso · ' + esc(x.notas) + (x.notas === 1 ? ' nota' : ' notas') + ' · debe en total ' + esc(dinero(x.saldo)) + '</div>';
+        acciones = '<button type="button" class="btn-chico" data-accion="cliente" data-i="' + i + '">Ver cliente</button>';
+      } else if (tipo === 'solicitudes') {
+        cuerpo = '<strong>' + esc(x.tipo === 'CANCELAR' ? 'Cancelar' : 'Devolución') + ' · nota ' + esc(x.folio) + '</strong> <span class="sub">' + esc(dinero(x.total)) + '</span>' +
+          '<div class="sub">' + esc(x.cliente || 'Mostrador') + ' · pidió ' + esc(x.solicita) + ' · ' + esc(fechaHora(x.fecha)) + '</div><div>Motivo: ' + esc(x.motivo) + '</div>' +
+          (x.renglones && x.renglones.length ? '<ul class="sub">' + x.renglones.map(function (r) { return '<li>' + esc(r.piezas) + ' piezas de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '');
+        acciones = '<button type="button" class="btn-chico" data-accion="nota" data-i="' + i + '">Ver nota</button>' +
+          '<button type="button" class="btn-chico" data-accion="aprobar" data-i="' + i + '">Aprobar</button><button type="button" class="btn-chico" data-accion="rechazar" data-i="' + i + '">Rechazar</button>';
+      } else if (tipo === 'cotejo') {
+        cuerpo = '<strong>' + esc(x.proveedor) + '</strong> <span class="sub">' + (x.serie_folio ? 'factura ' + esc(x.serie_folio) + ' · ' : '') + esc(x.almacen) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
+          '<ul class="sub">' + (x.diferencias || []).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>';
+        acciones = '<button type="button" class="btn-chico" data-accion="entrada" data-i="' + i + '">Ver entrada</button><button type="button" class="btn-chico" data-accion="resolver" data-i="' + i + '">Resolver</button>';
+      } else if (tipo === 'sat') {
+        cuerpo = '<strong>' + esc(x.proveedor) + '</strong> <span class="sub">' + (x.serie_folio ? 'factura ' + esc(x.serie_folio) + ' · ' : '') + esc(fechaHora(x.fecha)) + '</span>' +
+          '<div class="sub">' + esc(x.problemas.join(' · ')) + '</div>';
+        acciones = '<button type="button" class="btn-chico" data-accion="entrada" data-i="' + i + '">Ver entrada</button>' + (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '');
+      } else if (tipo === 'por_recibir') {
+        cuerpo = '<strong>' + esc(x.proveedor) + '</strong> <span class="sub">' + (x.serie_folio ? 'factura ' + esc(x.serie_folio) + ' · ' : '') + 'para ' + esc(x.almacen) + ' · ' + esc(fechaHora(x.fecha)) + '</span>';
+        acciones = '<button type="button" class="btn-chico" data-accion="recibir" data-i="' + i + '">Recibir</button>';
+      } else if (tipo === 'cargas') {
+        cuerpo = '<strong>' + esc(x.tipo === 'SURTIR' ? 'Surtido ' : 'Descarga ') + esc(x.folio) + '</strong> <span class="sub">' + esc(x.origen) + ' → ' + esc(x.destino) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
+          (x.diferencias ? '<div class="sub">' + esc(x.diferencias) + '</div>' : '<div class="sub">Falta que el almacén la reciba.</div>');
+        acciones = x.clave ? (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '')
+          : '<button type="button" class="btn-chico" data-accion="carga" data-i="' + i + '">Recibir descarga</button>';
       } else {
         cuerpo = esc(x.nombre || '');
       }
@@ -3511,6 +3726,22 @@
           if (b.dataset.accion === 'producto') return formProducto(x.producto_id, { alGuardar: function () { if (vigente(gen)) cargar(); } });
           if (b.dataset.accion === 'lote') return ponerLote(x);
           if (b.dataset.accion === 'nota') return detalleNota(x.venta_id, gen, function () { if (vigente(gen)) cargar(); });
+          // v11
+          var otraVez = function () { if (vigente(gen)) cargar(); };
+          if (b.dataset.accion === 'cliente') { if (!estado.dv) cargarDatosVentas().then(function () { fichaCliente(x.cliente_id, gen, otraVez); }).catch(avisarError); else fichaCliente(x.cliente_id, gen, otraVez); return; }
+          if (b.dataset.accion === 'aprobar' || b.dataset.accion === 'rechazar') {
+            var aprobar = b.dataset.accion === 'aprobar';
+            enviando(b, true, '…');
+            return llamar('resolverSolicitud', { id: x.id, aprobar: aprobar }).then(function (r) {
+              avisar(aprobar ? 'Aprobada.' + (r && r.importe ? ' Se abonaron ' + dinero(r.importe) + ' al cliente.' : '') : 'Rechazada.');
+              if (aprobar) { cargarExistencias(true).catch(function () {}); cargarDatosVentas().catch(function () {}); }
+              otraVez();
+            }).catch(function (e) { enviando(b, false); avisarError(e); });
+          }
+          if (b.dataset.accion === 'entrada') return detalleEntrada(x.entrada_id, otraVez);
+          if (b.dataset.accion === 'resolver') return resolverCotejo(x, otraVez);
+          if (b.dataset.accion === 'recibir') return abrir({ p: 'recibir', id: x.entrada_id });
+          if (b.dataset.accion === 'carga') return ventanaCarga(x.carga_id, otraVez);
           if (b.dataset.accion === 'visto') {
             enviando(b, true, '…');
             return llamar('marcarRevisado', { clave: x.clave }).then(function () { if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); });
@@ -3661,7 +3892,11 @@
         '<form id="fMargen"><label for="mgGeneral">Margen mínimo general (%)</label><input id="mgGeneral" name="margen_general" type="number" min="0" max="1000" step="0.1" inputmode="decimal" disabled placeholder="Cargando…">' +
         '<button class="btn" type="submit">Guardar margen</button></form></div>' +
         '<div class="panel"><h3>Categorías</h3><p class="sub">Cada categoría tiene una abreviatura de 3 letras que arma la clave de sus productos: JEA-ABR-0001. Toca una para cambiarla. Las claves que ya existen no cambian.</p>' +
-        '<ul class="lista caja-desliza" id="catgLista"></ul><button class="btn sec" type="button" id="catgNueva">Agregar categoría</button></div>' : '') +
+        '<ul class="lista caja-desliza" id="catgLista"></ul><button class="btn sec" type="button" id="catgNueva">Agregar categoría</button></div>' +
+        // v11: métodos de pago (catálogo). Se desactivan, no se borran: lo cobrado antes con ellos sigue igual.
+        '<div class="panel"><h3>Métodos de pago</h3><p class="sub">Los que salen al cobrar. Desactiva uno para que ya no salga (por ejemplo, tarjeta mientras no tengan terminal); nunca se borran.</p>' +
+        '<ul class="lista" id="mpLista"><li>Cargando…</li></ul><form id="fMetodo" class="fila"><div><label for="mpNombre">Agregar método</label><input id="mpNombre" maxlength="40" placeholder="Ej.: Depósito"></div>' +
+        '<div><label>&nbsp;</label><button class="btn sec" type="submit">Agregar</button></div></form></div>' : '') +
 
       (admin ? '<div class="panel"><h3>Permisos</h3><p class="sub">Qué puede hacer cada perfil. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona. Toca una casilla para cambiar solo ese perfil en esa acción.</p>' +
         '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista caja-desliza" id="permCambios"></ul></div>' : '') +
@@ -3809,6 +4044,7 @@
       };
       pintarCategorias();
       document.getElementById('catgNueva').onclick = function () { formCategoria(null); };
+      conectarMetodosPago(gen);
     }
     function pintarCategorias() {
       var ul = document.getElementById('catgLista');
@@ -3816,7 +4052,7 @@
       var lista = (estado.categorias || []).slice().sort(function (a, b) { return String(a.nombre).localeCompare(String(b.nombre)); });
       ul.innerHTML = lista.length ? lista.map(function (c) {
         return '<li class="clic" data-id="' + esc(c.id) + '"><strong>' + esc(c.nombre) + '</strong> <span class="etq">' + esc(c.abrev) + '</span>' +
-          (c.activo === 'NO' ? ' <span class="etq">Inactiva</span>' : '') + '<div class="sub">Claves: JEA-' + esc(c.abrev) + '-0001…</div></li>';
+          (c.activo === 'NO' ? ' <span class="etq">Inactiva</span>' : '') + '<div class="sub">Claves: JEA-' + esc(c.abrev) + '-0001… · IVA ' + esc(textoIva(c.iva_efectivo || c.iva || '16')) + '</div></li>';
       }).join('') : '<li>Sin categorías.</li>';
       Array.prototype.forEach.call(ul.querySelectorAll('li[data-id]'), function (li) {
         li.onclick = function () { formCategoria(li.dataset.id); };
@@ -3832,6 +4068,9 @@
           '<label for="cgNombre">Nombre</label><input id="cgNombre" name="nombre" required maxlength="40" value="' + esc(c.nombre) + '">' +
           '<label for="cgAbrev">Abreviatura (3 letras)</label><input id="cgAbrev" name="abrev" required maxlength="3" autocapitalize="characters" value="' + esc(c.abrev) + '" placeholder="Ej.: CUR">' +
           '<div id="cgEjemplo" class="clave-auto"></div>' +
+          // v11: IVA de inicio de sus productos (cada producto lo puede cambiar).
+          '<label for="cgIva">IVA de sus productos</label><select id="cgIva" name="iva">' + opciones([{ valor: '16', texto: '16 %' }, { valor: '0', texto: '0 %' }, { valor: 'EXENTO', texto: 'Exento' }], c.iva_efectivo || c.iva || (c.abrev === 'MED' ? '0' : '16')) + '</select>' +
+          '<p class="sub">A confirmar con tu contador. Un producto puede tener otro IVA en "Más detalles".</p>' +
           (id ? '<label for="cgActivo">Activa</label><select id="cgActivo" name="activo">' + opciones([{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }], c.activo === 'NO' ? 'NO' : 'SI') + '</select>' : '') +
           (id ? '<p class="sub">Si cambias el nombre, sus productos pasan al nombre nuevo. Si cambias la abreviatura, las claves que ya existen se quedan igual.</p>' : '') +
           '<div class="fila botones"><button class="btn sec" type="button" id="cgCancelar">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>',
@@ -4038,6 +4277,12 @@
   // Sin señal se vende, se cobra y se dan de alta clientes: se guardan en el teléfono y se envían solos.
 
   var FORMA_PAGO_TXT = { EFECTIVO: 'Efectivo', TRANSFERENCIA: 'Transferencia', TARJETA: 'Tarjeta' };
+  /** v11: nombre de un método de pago (del catálogo que manda el servidor). */
+  function nombreMetodo(k) {
+    if (!k) return '';
+    var m = ((estado.dv && estado.dv.metodos) || []).filter(function (x) { return x.clave === k; })[0];
+    return m ? m.nombre : (FORMA_PAGO_TXT[k] || k);
+  }
   var CLASE_TXT = { F: 'Facturada', NF: 'No facturada' };
 
   /** Texto para comparar sin acentos ni mayúsculas. */
@@ -4050,10 +4295,9 @@
       { id: 'notas', texto: 'Notas', ver: puedeP('ventas', 'VER') },
       { id: 'pedidos', texto: 'Pedidos', ver: puedeP('pedidos', 'VER') },
       { id: 'clientes', texto: 'Clientes', ver: puedeP('clientes', 'VER') },
-      { id: 'solicitudes', texto: 'Solicitudes', ver: puedeP('aprobar', 'EDITAR') },
-      { id: 'facturar', texto: 'Por facturar', ver: puedeP('facturar', 'VER') },
-      { id: 'ruta', texto: 'Cierre de ruta', ver: puedeP('cierre_ruta', 'VER') || !!miCamioneta() },
-      { id: 'mes', texto: 'Cierre de mes', ver: puedeP('facturar', 'VER') }
+      // v11: las solicitudes se aprueban en Revisar; aquí quien las pide ve las suyas y su estado.
+      { id: 'solicitudes', texto: 'Mis solicitudes', ver: puedeP('ventas', 'EDITAR') && !puedeP('aprobar', 'EDITAR') },
+      { id: 'ruta', texto: 'Cierre de ruta', ver: puedeP('cierre_ruta', 'VER') || !!miCamioneta() }
     ].filter(function (s) { return s.ver; });
   }
 
@@ -4267,7 +4511,7 @@
     if ((n.renglones || []).length > 40) l.push('… y ' + (n.renglones.length - 40) + ' productos más (ver PDF).');
     l.push('', 'Total: ' + dinero(n.total));
     if (n.forma === 'CREDITO') l.push('Crédito' + (n.vence ? ', vence ' + fechaHora(n.vence) : '') + (n.pagado > 0 ? ' · anticipo ' + dinero(n.pagado) : ''));
-    else l.push('Contado' + (n.forma_pago ? ' · ' + (FORMA_PAGO_TXT[n.forma_pago] || n.forma_pago) : ''));
+    else l.push('Contado' + (n.forma_pago ? ' · ' + (nombreMetodo(n.forma_pago)) : ''));
     l.push('Precios con IVA incluido.');
     return l.join('\n');
   }
@@ -4345,7 +4589,7 @@
     });
     L.push({ t: new Array(74).join('-'), f: 'm', s: 9 }, { t: 'Total: ' + dinero(n.total), f: 'b', s: 13 });
     if (n.forma === 'CREDITO') L.push({ t: 'Crédito' + (n.vence ? ', vence ' + fechaHora(n.vence) : '') + (n.pagado > 0 ? ' · Anticipo ' + dinero(n.pagado) + ' · Resta ' + dinero(n.total - n.pagado) : ''), s: 11 });
-    else L.push({ t: 'Contado' + (n.forma_pago ? ' · ' + (FORMA_PAGO_TXT[n.forma_pago] || n.forma_pago) : ''), s: 11 });
+    else L.push({ t: 'Contado' + (n.forma_pago ? ' · ' + (nombreMetodo(n.forma_pago)) : ''), s: 11 });
     L.push({ t: '', espacio: 8 }, { t: 'Precios con IVA incluido.', s: 9 });
     return crearPdf(L);
   }
@@ -4471,7 +4715,7 @@
     if (m.tipo === 'CARGO') return /contado/i.test(m.nota || '') ? 'Venta de contado' : 'Venta a crédito';
     if (m.tipo === 'ABONO') {
       var t = m.nota === 'Pago de contado' ? 'Pago de contado' : (m.nota === 'Anticipo' ? 'Anticipo' : 'Abono');
-      return t + (m.forma_pago ? ' (' + (FORMA_PAGO_TXT[m.forma_pago] || m.forma_pago).toLowerCase() + ')' : '');
+      return t + (m.forma_pago ? ' (' + (nombreMetodo(m.forma_pago)).toLowerCase() + ')' : '');
     }
     return TIPO_CUENTA_TXT[m.tipo] || m.tipo;
   }
@@ -4700,7 +4944,7 @@
       l.push(par('  ' + r.cantidad + (r.unidad === 'CAJA' ? ' cj' : ' pz') + ' x ' + dinero(r.precio), dinero(r.importe)));
     });
     l.push(new Array(A + 1).join('-'), par('TOTAL', dinero(n.total)));
-    l.push(sinAcentos(n.forma === 'CREDITO' ? 'Credito' + (n.vence ? ', vence ' + n.vence : '') : 'Contado ' + (FORMA_PAGO_TXT[n.forma_pago] || '')));
+    l.push(sinAcentos(n.forma === 'CREDITO' ? 'Credito' + (n.vence ? ', vence ' + n.vence : '') : 'Contado ' + (nombreMetodo(n.forma_pago))));
     l.push('Precios con IVA incluido.', '', '', '');
     var txt = l.join('\n');
     var bytes = [0x1b, 0x40];
@@ -4800,7 +5044,8 @@
       var e = document.getElementById('veEstado');
       if (e) e.textContent = estado.sinSenal ? 'Sin señal: datos guardados en el teléfono.' : '';
       // Solo se vuelve a dibujar si no se está escribiendo (para no borrar lo capturado).
-      if (!hecho || (sub !== 'vender' && !ventanaActual)) pintar();
+      // v11: solo Clientes depende de los datos de ventas; Notas, Pedidos, Solicitudes y Cierre de ruta ya pidieron lo suyo.
+      if (!hecho || (sub === 'clientes' && !ventanaActual)) pintar();
       else if (sub === 'vender' && estado.repintar) estado.repintar();
     }).catch(function (e) {
       if (!vigente(gen)) return;
@@ -4832,12 +5077,19 @@
     var c = carrito();
     var esPedido = c.modo === 'pedido';
     var ubs = estado.ubicaciones.filter(function (u) { return u.activo === 'SI'; });
-    if (!c.ubicacion_id || !ubs.some(function (u) { return u.id === c.ubicacion_id; })) { c.ubicacion_id = (miCamioneta() || ubs[0] || {}).id || ''; guardarCarrito(); }
+    // v11: con camioneta asignada (y sin ser Admin ni Almacén) se vende de ella; un pedido también se puede surtir del general.
+    var propia = dv().camioneta_propia || '';
+    if (propia && !ubs.some(function (u) { return u.id === propia; })) propia = '';
+    var general = ubs.filter(function (u) { return u.tipo === 'GENERAL'; })[0];
+    if (propia) ubs = ubs.filter(function (u) { return u.id === propia || (esPedido && general && u.id === general.id); });
+    if (propia && !esPedido) c.ubicacion_id = propia;
+    if (!c.ubicacion_id || !ubs.some(function (u) { return u.id === c.ubicacion_id; })) { c.ubicacion_id = (propia ? { id: propia } : (miCamioneta() || ubs[0] || {})).id || ''; guardarCarrito(); }
     caja.innerHTML =
       (c.pedido_folio ? '<div class="nota-caja">Surtiendo el pedido <b>' + esc(c.pedido_folio) + '</b>. <button type="button" class="enlace" id="vSoltar">Dejar de surtirlo</button></div>' : '') +
       (esPedido ? '<div class="nota-caja">Capturando un <b>pedido anticipado</b>: aparta lo que hay y lo que falta va a Por resurtir.' + (puedeP('ventas', 'EDITAR') ? ' <button type="button" class="enlace" id="vModoVenta">Mejor vender</button>' : '') + '</div>' : '') +
       '<div class="panel">' +
-      '<label for="vUb">' + (esPedido ? 'Se surte de' : 'Sale de') + '</label><select id="vUb">' + opcionesUbicaciones(c.ubicacion_id) + '</select>' +
+      (propia && !esPedido ? '<label>Sale de</label><div class="fijo" id="vUbFijo"><strong>' + esc(nombreUbicacion(propia)) + '</strong> <span class="sub">(tu camioneta)</span></div>'
+        : '<label for="vUb">' + (esPedido ? 'Se surte de' : 'Sale de') + '</label><select id="vUb">' + opcionesUbicaciones(c.ubicacion_id, function (u) { return ubs.some(function (x) { return x.id === u.id; }); }) + '</select>') +
       '<label>Cliente</label><div id="vCliente"></div>' +
       '<label>¿Facturada?</label><div class="opciones-dos" id="vClase">' +
         '<button type="button" class="chip' + (c.clase === 'NF' ? ' activo' : '') + '" data-clase="NF">No facturada</button>' +
@@ -4861,7 +5113,7 @@
         '<button type="button" class="chip' + (c.forma === 'CREDITO' ? ' activo' : '') + '" data-forma="CREDITO">Crédito</button></div>' +
         '<div id="vAnticipo" class="' + (c.forma === 'CREDITO' ? '' : 'oculto') + '"><label for="vPagado">Anticipo (opcional)</label><input id="vPagado" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(c.pagado || '') + '"></div>' +
         '<div id="vFormaPagoBox"><label>' + (c.forma === 'CREDITO' ? 'El anticipo fue en' : 'Pagó con') + '</label><div class="chips" id="vFormaPago">' + (dv().formas_pago || []).map(function (f) {
-          return '<button type="button" class="chip' + (c.forma_pago === f ? ' activo' : '') + '" data-fp="' + f + '">' + esc(FORMA_PAGO_TXT[f] || f) + '</button>';
+          return '<button type="button" class="chip' + (c.forma_pago === f ? ' activo' : '') + '" data-fp="' + f + '">' + esc(nombreMetodo(f)) + '</button>';
         }).join('') + '</div></div></div>') +
       '<div class="panel"><label for="vNota">Nota (opcional)</label><input id="vNota" maxlength="200" value="' + esc(c.nota || '') + '">' +
       '<div id="vErrores" class="error-txt"></div>' +
@@ -4980,7 +5232,7 @@
     }
 
     estado.repintar = function () { pintarCliente(); pintarLineas(); };
-    document.getElementById('vUb').onchange = function () {
+    if (document.getElementById('vUb')) document.getElementById('vUb').onchange = function () {
       c.ubicacion_id = this.value;
       c.lineas.forEach(function (l) { l.lote_id = ''; });
       guardarYRepintar();
@@ -5277,15 +5529,18 @@
           if (!pend.length) return '';
           return '<h3>Notas pendientes</h3><ul class="lista caja-desliza">' + pend.map(function (n) {
             var vencida = n.vence && String(n.vence).slice(0, 10) < String(ec.hoy).slice(0, 10);
-            return '<li><div class="mov-cab"><strong>Nota ' + esc(n.folio) + '</strong><span>Debe <b>' + esc(dinero(n.pendiente)) + '</b></span></div>' +
+            return '<li' + (n.venta_id && puedeP('ventas', 'VER') ? ' class="clic" data-venta="' + esc(n.venta_id) + '"' : '') + '><div class="mov-cab"><strong>Nota ' + esc(n.folio) + '</strong><span>Debe <b>' + esc(dinero(n.pendiente)) + '</b></span></div>' +
               '<div class="sub">' + esc(fechaHora(String(n.fecha).slice(0, 10))) + ' · de ' + esc(dinero(n.importe)) + (n.vence ? ' · ' + (vencida ? '<span class="error-txt">vencida ' + esc(fechaHora(n.vence)) + '</span>' : 'vence ' + esc(fechaHora(n.vence))) : '') + '</div></li>';
           }).join('') + '</ul>';
         })() +
         '<h3>Movimientos</h3><ul class="lista caja-desliza">' + ec.movimientos.slice().reverse().slice(0, 60).map(function (m) {
           var titulo = m.tipo === 'ABONO' && m.venta_id ? 'Abono a nota ' + (m.folio || '') : (TIPO_CUENTA_TXT[m.tipo] || m.tipo) + ' ' + (m.folio || '');
           return '<li class="mov"><div class="mov-cab"><strong>' + esc(titulo) + '</strong><span>' + (m.tipo === 'CARGO' ? '' : '−') + esc(dinero(m.importe)) + '</span></div>' +
-            '<div class="sub">' + esc(fechaHora(m.fecha)) + (m.forma_pago ? ' · ' + esc(FORMA_PAGO_TXT[m.forma_pago] || m.forma_pago) : '') + (m.tipo === 'CARGO' && m.vence ? ' · vence ' + esc(fechaHora(m.vence)) : '') + '</div></li>';
+            '<div class="sub">' + esc(fechaHora(m.fecha)) + (m.forma_pago ? ' · ' + esc(nombreMetodo(m.forma_pago)) : '') + (m.tipo === 'CARGO' && m.vence ? ' · vence ' + esc(fechaHora(m.vence)) : '') + '</div></li>';
         }).join('') + '</ul>';
+      Array.prototype.forEach.call(box.querySelectorAll('li[data-venta]'), function (li) {
+        li.onclick = function () { cerrarVentana(false, function () { detalleNota(li.dataset.venta, gen, alCambiar); }); };
+      });
       document.getElementById('fcEnviarEc').onclick = function () {
         if (c.telefono) abrirWhatsApp(c.telefono, textoEstadoCuenta(ec));
         else compartirPdf(pdfEstadoCuenta(ec), 'Estado de cuenta ' + c.nombre + '.pdf');
@@ -5331,7 +5586,7 @@
         '<label for="cbImp">Importe</label><input id="cbImp" name="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required value="' + esc(s.saldo > 0 ? s.saldo : '') + '">' +
         '<div id="cbReparto" class="cob-reparto sub"></div>' +
         '<label>Forma de pago</label><div class="chips" id="cbFp">' + (dv().formas_pago || []).map(function (f) {
-          return '<button type="button" class="chip" data-fp="' + f + '">' + esc(FORMA_PAGO_TXT[f] || f) + '</button>';
+          return '<button type="button" class="chip" data-fp="' + f + '">' + esc(nombreMetodo(f)) + '</button>';
         }).join('') + '</div>' +
         '<label for="cbNota">Nota (opcional)</label><input id="cbNota" name="nota" maxlength="200">' +
         '<div class="fila botones"><button type="button" class="btn sec" id="cbCancelar">Cancelar</button><button type="submit" class="btn">Registrar pago</button></div></form>',
@@ -5406,7 +5661,7 @@
         var partes = x.r && Array.isArray(x.r.aplicado) && x.r.aplicado.some(function (a) { return a.folio && !/^AB-/.test(a.folio); }) ? x.r.aplicado : repartoLocal;
         var lineasReparto = partes ? textoReparto(partes.map(function (a) { return { folio: /^AB-/.test(a.folio || '') ? '' : a.folio, importe: a.importe, resta: a.resta }; })) : [];
         var emp = datosEmpresa().nombre;
-        var recibo = (emp ? emp + ' · ' : '') + 'Recibo de pago\n' + fechaHora(fechaLocal(Date.now())) + '\nCliente: ' + c.nombre + '\nPagó: ' + dinero(monto) + ' (' + (FORMA_PAGO_TXT[forma] || forma) + ')' +
+        var recibo = (emp ? emp + ' · ' : '') + 'Recibo de pago\n' + fechaHora(fechaLocal(Date.now())) + '\nCliente: ' + c.nombre + '\nPagó: ' + dinero(monto) + ' (' + (nombreMetodo(forma)) + ')' +
           (lineasReparto.length ? '\n' + lineasReparto.join('\n') : '') + '\nSaldo: ' + dinero(x.r ? x.r.saldo : saldoCliente(c).saldo);
         avisar(x.pendiente ? 'Sin señal: el pago se guardó en el teléfono y se envía solo.' : 'Pago registrado.');
         cerrarVentana(false, function () {
@@ -5465,7 +5720,7 @@
       '<input id="ntBus" type="search" autocomplete="off" placeholder="Buscar por cliente o folio" aria-label="Buscar nota" value="' + esc(st.qn || '') + '">' +
       '<div class="chips"><button type="button" class="chip' + (orden === 'nuevas' ? ' activo' : '') + '" data-orden="nuevas">Más recientes primero</button>' +
       '<button type="button" class="chip' + (orden === 'viejas' ? ' activo' : '') + '" data-orden="viejas">Más antiguas primero</button></div></div>' +
-      '<div id="ntResumen" class="sub"></div><ul class="lista" id="ntLista"><li>Cargando…</li></ul><div id="ntMas"></div>';
+      '<div id="ntEstado" class="sub estado-datos" role="status"></div><div id="ntResumen" class="sub"></div><ul class="lista" id="ntLista"><li>Cargando…</li></ul><div id="ntMas"></div>';
     var datos = null;
     function pintar() {
       if (!vigente(gen) || !datos) return;
@@ -5496,9 +5751,19 @@
     }
     function cargar() {
       var d = document.getElementById('ntDesde').value, h = document.getElementById('ntHasta').value;
-      return llamar('listarVentas', { desde: d, hasta: h }).then(function (r) { if (!vigente(gen)) return; datos = r; pintar(); }).catch(function (e) {
+      // v11: las notas guardadas en el teléfono se ven al instante ("de hace X min") y se actualizan por detrás.
+      var g = leer(claveCache('listarVentas', { desde: d, hasta: h }));
+      var est = document.getElementById('ntEstado');
+      if (g && g.data) { datos = g.data; pintar(); if (est) est.textContent = 'Notas de ' + haceCuanto(g.fecha) + ' · actualizando…'; }
+      return llamar('listarVentas', { desde: d, hasta: h }).then(function (r) {
+        if (!vigente(gen)) return;
+        datos = r; pintar();
+        var e2 = document.getElementById('ntEstado');
+        if (e2) e2.textContent = estado.sinSenal && g ? 'Sin señal: notas de ' + haceCuanto(g.fecha) + '.' : '';
+      }).catch(function (e) {
         if (!vigente(gen)) return;
         // Sin señal y sin lista guardada: al menos se ven las notas que esperan enviarse.
+        if (datos) { var e3 = document.getElementById('ntEstado'); if (e3) e3.textContent = 'No se pudo actualizar: ' + errorTexto(e); return; }
         if (e && e.local && enCola('registrarVenta').length) {
           datos = { ventas: [], total: 0 };
           pintar();
@@ -5535,12 +5800,13 @@
         (v.alertas && v.alertas.length ? '<div class="nota-caja"><strong>Llegó sin señal:</strong><ul>' + v.alertas.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul></div>' : '') +
         '<ul class="lista">' + v.renglones.map(function (r) {
           return '<li class="mov"><div class="mov-cab"><strong>' + esc(r.nombre) + '</strong><span>' + esc(dinero(r.importe)) + '</span></div>' +
-            '<div class="sub">' + esc(r.cantidad) + ' ' + esc(unidadTxt(r.unidad, r.cantidad)) + ' × ' + esc(dinero(r.precio)) + (r.descuento ? ' (−' + esc(r.descuento) + ' %)' : '') +
+            '<div class="sub">' + esc(r.cantidad) + ' ' + esc(unidadTxt(r.unidad, r.cantidad)) + ' × ' + esc(dinero(r.precio)) + (r.descuento ? ' (−' + esc(r.descuento) + ' %)' : '') + (v.clase === 'F' && r.iva ? ' · IVA ' + esc(textoIva(r.iva)) : '') +
             (r.devueltas ? ' · devueltas ' + esc(r.devueltas) + ' piezas' : '') + (r.faltaron ? ' · faltaron ' + esc(r.faltaron) + ' piezas' : '') + '</div>' +
             '<div class="sub">' + r.lotes.map(function (l) { return 'Lote ' + esc(l.lote) + (l.F ? ' F ' + l.F : '') + (l.NF ? ' NF ' + l.NF : ''); }).join(' · ') + '</div></li>';
         }).join('') + '</ul>' +
-        '<p><strong>Total ' + esc(dinero(v.total)) + '</strong> · ' + esc(CLASE_TXT[v.clase]) + ' · ' + (v.forma === 'CREDITO' ? 'Crédito' + (v.vence ? ', vence ' + esc(fechaHora(v.vence)) : '') + (v.pagado > 0 ? ' · anticipo ' + esc(dinero(v.pagado)) : '') : 'Contado · ' + esc(FORMA_PAGO_TXT[v.forma_pago] || '')) +
+        '<p><strong>Total ' + esc(dinero(v.total)) + '</strong> · ' + esc(CLASE_TXT[v.clase]) + ' · ' + (v.forma === 'CREDITO' ? 'Crédito' + (v.vence ? ', vence ' + esc(fechaHora(v.vence)) : '') + (v.pagado > 0 ? ' · anticipo ' + esc(dinero(v.pagado)) : '') : 'Contado · ' + esc(nombreMetodo(v.forma_pago))) +
         (v.factura ? ' · factura ' + esc(v.factura) : (v.por_facturar === 'SI' && v.estado === 'ACTIVA' ? ' · por facturar' : '')) + '</p>' +
+        (v.clase === 'F' && v.iva ? htmlIva(v.iva) : '') +
         botonesNota(n, tel) +
         ((v.solicitudes || []).length ? '<div class="sub-panel"><strong>Solicitudes</strong><ul class="lista">' + v.solicitudes.map(function (s) {
           return '<li>' + esc(s.tipo === 'CANCELAR' ? 'Cancelación' : 'Devolución') + ': ' + esc({ PENDIENTE: 'pendiente', APROBADA: 'aprobada', RECHAZADA: 'rechazada' }[s.estado] || s.estado) + '<div class="sub">' + esc(s.motivo) + (s.nota ? ' · ' + esc(s.nota) : '') + '</div></li>';
@@ -5692,7 +5958,7 @@
           return '<li><div class="mov-cab"><strong>' + esc(s.tipo === 'CANCELAR' ? 'Cancelar' : 'Devolución') + ' · ' + esc(s.folio) + '</strong><span>' + esc(dinero(s.total)) + '</span></div>' +
             '<div class="sub">' + esc(s.cliente || 'Mostrador') + ' · pidió ' + esc(s.solicita) + ' · ' + esc(fechaHora(s.fecha)) + '</div><div>Motivo: ' + esc(s.motivo) + '</div>' +
             (s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(r.piezas) + ' piezas de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
-            (s.estado === 'PENDIENTE' ? '<div class="acciones"><button type="button" class="btn-chico" data-aprobar="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-rechazar="' + esc(s.id) + '">Rechazar</button></div>'
+            (s.estado === 'PENDIENTE' ? (puedeP('aprobar', 'EDITAR') ? '<div class="acciones"><button type="button" class="btn-chico" data-aprobar="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-rechazar="' + esc(s.id) + '">Rechazar</button></div>' : '<div class="sub">Pendiente: la revisa el administrador.</div>')
               : '<div class="sub">' + esc(s.estado === 'APROBADA' ? 'Aprobada' : 'Rechazada') + (s.nota ? ': ' + esc(s.nota) : '') + '</div>') + '</li>';
         }).join('');
         Array.prototype.forEach.call(caja.querySelectorAll('[data-aprobar],[data-rechazar]'), function (b) {
@@ -5716,7 +5982,7 @@
 
   function apFacturar(caja, gen) {
     var editar = puedeP('facturar', 'EDITAR');
-    caja.innerHTML = '<p class="sub">Notas facturadas que falta facturar en el sistema del SAT. Sin RFC van a público en general.</p><div id="pfResumen"></div><ul class="lista" id="pfLista"><li>Cargando…</li></ul>' +
+    caja.innerHTML = '<p class="sub">Notas facturadas que falta facturar en el sistema del SAT. Sin RFC van a público en general. Toca una nota para ver sus productos y su IVA.</p><div id="pfResumen"></div><div id="pfIva"></div><ul class="lista" id="pfLista"><li>Cargando…</li></ul>' +
       (editar ? '<button type="button" class="btn" id="pfMarcar" disabled>Marcar como facturadas</button>' : '');
     var ventas = [];
     function marcadas() { return Array.prototype.filter.call(caja.querySelectorAll('[data-pf]'), function (x) { return x.checked; }).map(function (x) { return x.dataset.pf; }); }
@@ -5724,6 +5990,12 @@
       var ids = marcadas();
       var tot = ventas.filter(function (v) { return ids.indexOf(v.id) >= 0; }).reduce(function (s, v) { return s + v.total; }, 0);
       document.getElementById('pfResumen').textContent = ventas.length + ' por facturar · ' + dinero(ventas.reduce(function (s, v) { return s + v.total; }, 0)) + (ids.length ? ' · elegidas ' + ids.length + ' por ' + dinero(tot) : '');
+      // v11: IVA de lo elegido (o de todo), solo lo que lo lleva.
+      var base = ids.length ? ventas.filter(function (v) { return ids.indexOf(v.id) >= 0; }) : ventas;
+      var suma = { base16: 0, iva16: 0, base0: 0, exento: 0 };
+      base.forEach(function (v) { if (v.iva) Object.keys(suma).forEach(function (k) { suma[k] = redondo(suma[k] + (Number(v.iva[k]) || 0)); }); });
+      var pi = document.getElementById('pfIva');
+      if (pi) pi.innerHTML = base.length ? '<div class="sub">' + (ids.length ? 'IVA de las elegidas:' : 'IVA de todas:') + '</div>' + htmlIva(suma) : '';
       var b = document.getElementById('pfMarcar');
       if (b) b.disabled = !ids.length;
     }
@@ -5732,10 +6004,13 @@
         if (!vigente(gen)) return;
         ventas = r.ventas;
         document.getElementById('pfLista').innerHTML = ventas.map(function (v) {
-          return '<li><label class="casilla">' + (editar ? '<input type="checkbox" data-pf="' + esc(v.id) + '">' : '') + '<span><strong>' + esc(v.folio) + '</strong> · ' + esc(dinero(v.total)) +
-            '<br><span class="sub">' + esc(fechaHora(v.fecha_tel || v.fecha)) + ' · ' + esc(v.cliente || 'Mostrador') + ' · ' + (v.rfc ? 'RFC ' + esc(v.rfc) : 'público en general') + '</span></span></label></li>';
+          return '<li class="pf-nota">' + (editar ? '<input type="checkbox" class="pf-casilla" data-pf="' + esc(v.id) + '" aria-label="Elegir la nota ' + esc(v.folio) + '">' : '') +
+            '<div class="clic pf-texto" data-venta="' + esc(v.id) + '"><strong>' + esc(v.folio) + '</strong> · ' + esc(dinero(v.total)) +
+            '<br><span class="sub">' + esc(fechaHora(v.fecha_tel || v.fecha)) + ' · ' + esc(v.cliente || 'Mostrador') + ' · ' + (v.rfc ? 'RFC ' + esc(v.rfc) : 'público en general') + '</span>' +
+            (v.iva ? '<br><span class="sub">' + (v.iva.iva16 ? 'IVA 16 %: ' + esc(dinero(v.iva.iva16)) : 'Sin IVA de 16 %') + (v.iva.base0 ? ' · tasa 0 %: ' + esc(dinero(v.iva.base0)) : '') + (v.iva.exento ? ' · exento: ' + esc(dinero(v.iva.exento)) : '') + '</span>' : '') + '</div></li>';
         }).join('') || '<li>No hay notas por facturar.</li>';
         Array.prototype.forEach.call(caja.querySelectorAll('[data-pf]'), function (x) { x.onchange = resumen; });
+        Array.prototype.forEach.call(caja.querySelectorAll('.pf-texto[data-venta]'), function (d) { d.onclick = function () { detalleNota(d.dataset.venta, gen, cargar); }; });
         resumen();
       }).catch(function (e) { if (vigente(gen)) document.getElementById('pfLista').innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>'; });
     }
@@ -5781,7 +6056,8 @@
       var queda = {};
       ((estado.ex && estado.ex.filas) || []).forEach(function (e) { if (e.ubicacion_id === r.ubicacion_id) queda[e.producto_id] = (queda[e.producto_id] || 0) + e.F + e.NF; });
       var quedaIds = Object.keys(queda).sort(function (a, b) { return ((productoPorId(a) || {}).nombre || '').localeCompare((productoPorId(b) || {}).nombre || ''); });
-      function fp(o) { return ['EFECTIVO', 'TRANSFERENCIA', 'TARJETA'].map(function (k) { return '<span>' + esc(FORMA_PAGO_TXT[k]) + ': <b>' + esc(dinero(o[k])) + '</b></span>'; }).join(''); }
+      // v11: un renglón por método del catálogo (los desactivados solo si se cobró algo con ellos).
+      function fp(o) { return (r.metodos || []).filter(function (m) { return m.activo === 'SI' || Number(r.contado[m.clave]) || Number(r.cobranza[m.clave]); }).map(function (m) { return '<span>' + esc(m.nombre) + ': <b>' + esc(dinero(o[m.clave])) + '</b></span>'; }).join(''); }
       document.getElementById('rtCuerpo').innerHTML = '<div class="panel"><p><strong>' + esc(r.ubicacion) + '</strong>' + (r.vendedor ? ' · ' + esc(r.vendedor) : '') + ' · ' + esc(fechaHora(r.dia)) + '</p>' +
         '<div class="cant"><span>Notas: <b>' + r.ventas + '</b></span><span>Vendido: <b>' + esc(dinero(r.total_vendido)) + '</b></span><span>A crédito: <b>' + esc(dinero(r.credito)) + '</b></span>' + (r.canceladas ? '<span>Canceladas: <b>' + r.canceladas + '</b></span>' : '') + '</div>' +
         '<h3>Cobrado en ventas de contado</h3><div class="cant">' + fp(r.contado) + '</div>' +
@@ -5794,14 +6070,15 @@
         (!recibida && entrega && puedeP('cierre_ruta', 'EDITAR') ? '<form id="fRec"><label for="rtRec">Efectivo que recibes (contado)</label><input id="rtRec" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(entrega.entregado) + '">' +
           '<label for="rtRecNota">Nota (opcional)</label><input id="rtRecNota" maxlength="200"><button type="submit" class="btn">Recibir cierre</button></form>' : '') + '</div>' +
         '<details class="panel"><summary>Notas del día (' + r.notas.length + ')</summary><ul class="lista">' + r.notas.map(function (n) {
-          return '<li><div class="mov-cab"><strong>' + esc(n.folio) + '</strong><span>' + esc(dinero(n.total)) + '</span></div><div class="sub">' + esc(n.cliente) + ' · ' + esc(n.forma === 'CREDITO' ? 'Crédito' : 'Contado ' + (FORMA_PAGO_TXT[n.forma_pago] || '')) + (n.estado !== 'ACTIVA' ? ' · cancelada' : '') + '</div></li>';
+          return '<li' + (n.id ? ' class="clic" data-venta="' + esc(n.id) + '"' : '') + '><div class="mov-cab"><strong>' + esc(n.folio) + '</strong><span>' + esc(dinero(n.total)) + '</span></div><div class="sub">' + esc(n.cliente) + ' · ' + esc(n.forma === 'CREDITO' ? 'Crédito' : 'Contado ' + (nombreMetodo(n.forma_pago))) + (n.estado !== 'ACTIVA' ? ' · cancelada' : '') + '</div></li>';
         }).join('') + '</ul></details>' +
         '<details class="panel"><summary>Abonos cobrados (' + r.abonos.length + ')</summary><ul class="lista">' + r.abonos.map(function (a) {
-          return '<li>' + esc(a.cliente) + ' · ' + esc(dinero(a.importe)) + ' · ' + esc(FORMA_PAGO_TXT[a.forma_pago] || a.forma_pago) + '</li>';
+          return '<li' + (a.venta_id ? ' class="clic" data-venta="' + esc(a.venta_id) + '"' : '') + '>' + esc(a.cliente) + ' · ' + esc(dinero(a.importe)) + ' · ' + esc(nombreMetodo(a.forma_pago)) + (a.venta_id && a.folio ? ' · nota ' + esc(a.folio) : '') + '</li>';
         }).join('') + '</ul></details>' +
         '<details class="panel"><summary>Queda en la camioneta (' + quedaIds.length + ' productos)</summary><ul class="lista">' + quedaIds.map(function (id) {
           var p = productoPorId(id); return '<li>' + esc(p ? p.nombre : 'Producto') + ': <b>' + cantidadTexto(queda[id], p) + '</b></li>';
         }).join('') + '</ul>' + (estado.ex ? '<p class="sub">Existencias de ' + esc(haceCuanto(estado.ex.t)) + '.</p>' : '') + '</details>';
+      conectarNotas(document.getElementById('rtCuerpo'), gen, cargar);
       var f = document.getElementById('fEnt');
       if (f) f.onsubmit = function (ev) {
         ev.preventDefault();
@@ -5842,8 +6119,9 @@
         '<div class="resumen"><strong>Propuesta: facturar a público en general ' + esc(dinero(r.propuesta_publico_general)) + '</strong></div>' +
         (r.revisado ? '<p class="sub">Marcado como revisado.</p>' : (puedeP('facturar', 'EDITAR') ? '<button type="button" class="btn sec" id="msRevisado">Marcar como revisado</button>' : '')) + '</div>' +
         '<details class="panel"><summary>Por producto (' + r.productos.length + ')</summary><div class="tabla-scroll"><table><tr><th>Producto</th><th>Compradas F</th><th>Vendidas F</th><th>Sin factura de F</th><th>Importe</th></tr>' +
-        r.productos.map(function (p) { return '<tr><td>' + esc(p.nombre) + '</td><td>' + p.compradas_f + '</td><td>' + p.vendidas_f + '</td><td>' + p.sin_factura_de_f + '</td><td>' + esc(dinero(p.importe_sin_factura)) + '</td></tr>'; }).join('') +
-        '</table></div></details>';
+        r.productos.map(function (p) { return '<tr class="clic" data-prod="' + esc(p.producto_id) + '"><td>' + esc(p.nombre) + '</td><td>' + p.compradas_f + '</td><td>' + p.vendidas_f + '</td><td>' + p.sin_factura_de_f + '</td><td>' + esc(dinero(p.importe_sin_factura)) + '</td></tr>'; }).join('') +
+        '</table></div><p class="sub">Toca un producto para ver las notas que lo vendieron' + (puedeP('costos', 'VER') ? ' y las facturas que lo compraron' : '') + '.</p></details>';
+      Array.prototype.forEach.call(document.querySelectorAll('#msCuerpo tr[data-prod]'), function (tr) { tr.onclick = function () { detalleCierreProducto(r.mes, tr.dataset.prod, gen); }; });
       var b = document.getElementById('msRevisado');
       if (b) b.onclick = function () { enviando(b, true); llamar('revisarCierreMes', { mes: r.mes }).then(function () { avisar('Cierre de ' + r.mes + ' revisado.'); cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); }); };
     }
@@ -5852,6 +6130,657 @@
     }
     document.getElementById('msMes').onchange = function () { recordar({ mes: this.value }); cargar(); };
     estado.repintar = cargar;
+    cargar();
+  }
+
+  // ===================================================================================
+  // ---------- versión 11 ----------
+  // ===================================================================================
+
+  // ---------- utilidades ----------
+
+  // Un catálogo con más de estos productos se ve agrupado por categoría cuando no se busca nada.
+  var AGRUPAR_DESDE = 30;
+
+  /** Lista agrupada por categoría: cada grupo cerrado; al abrirlo se dibuja por bloques como siempre. */
+  function listaAgrupada(ul, mas, items, tarjeta, vacio, alDibujar) {
+    mas.innerHTML = '';
+    var grupos = {}, orden = [];
+    items.forEach(function (p) {
+      var k = p.categoria || 'Sin categoría';
+      if (!grupos[k]) { grupos[k] = []; orden.push(k); }
+      grupos[k].push(p);
+    });
+    orden.sort(function (a, b) { return a === 'Sin categoría' ? 1 : (b === 'Sin categoría' ? -1 : a.localeCompare(b)); });
+    if (!orden.length) { ul.innerHTML = '<li>' + esc(vacio) + '</li>'; return; }
+    ul.innerHTML = orden.map(function (k, i) {
+      return '<li class="grupo"><details data-grupo="' + i + '"><summary><span>' + esc(k) + '</span> <b class="contador">' + grupos[k].length + '</b></summary>' +
+        '<ul class="lista"></ul><div></div></details></li>';
+    }).join('');
+    Array.prototype.forEach.call(ul.querySelectorAll('details[data-grupo]'), function (d) {
+      d.addEventListener('toggle', function () {
+        if (!d.open || d.dataset.listo) return;
+        d.dataset.listo = '1';
+        listaPorBloques(d.querySelector('ul'), d.querySelector('div'), grupos[orden[Number(d.dataset.grupo)]], tarjeta, vacio, alDibujar);
+      });
+    });
+  }
+
+  /** Clave de un concepto de factura (igual que el servidor): sin acentos, sin "LOTE…", solo letras y números. */
+  function claveConcepto(c) {
+    return String(c || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\bLOTE?\b.*$/, '').replace(/[^A-Z0-9]+/g, ' ').trim().slice(0, 120);
+  }
+
+  var IVA_TXT = { '16': '16 %', '0': '0 %', EXENTO: 'exento' };
+  function textoIva(t) { return IVA_TXT[String(t || '16')] || String(t); }
+
+  /** IVA de una categoría (el que manda el servidor; si no, medicamento 0 % y lo demás 16 %). */
+  function ivaDeCategoria(nombre) {
+    var c = (estado.categorias || []).filter(function (x) { return normal(x.nombre) === normal(nombre); })[0];
+    if (!c) return '16';
+    return c.iva_efectivo || c.iva || (c.abrev === 'MED' ? '0' : '16');
+  }
+
+  function opcionesIva(valor, categoria) {
+    return opciones([{ valor: '', texto: 'El de su categoría (' + textoIva(ivaDeCategoria(categoria)) + ')' }, { valor: '16', texto: '16 %' }, { valor: '0', texto: '0 %' }, { valor: 'EXENTO', texto: 'Exento' }], valor || '');
+  }
+
+  /** IVA desglosado de una nota (los precios ya lo incluyen). */
+  function htmlIva(x) {
+    if (!x) return '';
+    var partes = [];
+    if (x.base16) partes.push('<span>Base 16 %: <b>' + esc(dinero(x.base16)) + '</b></span><span>IVA 16 %: <b>' + esc(dinero(x.iva16)) + '</b></span>');
+    if (x.base0) partes.push('<span>Tasa 0 %: <b>' + esc(dinero(x.base0)) + '</b></span>');
+    if (x.exento) partes.push('<span>Exento: <b>' + esc(dinero(x.exento)) + '</b></span>');
+    return partes.length ? '<div class="cant iva-desglose">' + partes.join('') + '</div>' : '';
+  }
+
+  /** Tocar una nota en cualquier lista abre su detalle (li con data-venta). */
+  function conectarNotas(caja, gen, alCambiar) {
+    if (!caja || !puedeP('ventas', 'VER')) return;
+    Array.prototype.forEach.call(caja.querySelectorAll('li[data-venta]'), function (li) {
+      if (!li.onclick) li.onclick = function (ev) {
+        if (ev && ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'LABEL')) return;
+        detalleNota(li.dataset.venta, gen, alCambiar);
+      };
+    });
+  }
+
+  var SAT_TXT = { VIGENTE: 'Vigente en el SAT', CANCELADA: 'Cancelada en el SAT', NO_ENCONTRADA: 'El SAT no la encuentra', SIN_VERIFICAR: 'Sin verificar: el SAT no contestó; se reintenta cada hora' };
+  function htmlSat(e) {
+    if (!e) return '';
+    return '<div class="' + (e === 'VIGENTE' ? 'resumen cuadra' : (e === 'SIN_VERIFICAR' ? 'nota-caja' : 'conflicto')) + '">' + esc(SAT_TXT[e] || e) + '</div>';
+  }
+
+  function etiquetasEntrada(x) {
+    var t = [];
+    if (x.estado === 'POR_RECIBIR') t.push('<span class="etq pronto">Por recibir</span>');
+    if (x.cotejo === 'CUADRA') t.push('<span class="etq ok">Cotejo cuadra</span>');
+    if (x.cotejo === 'DIFERENCIA') t.push('<span class="etq caduca">Con diferencias</span>');
+    if (x.cotejo === 'RESUELTA') t.push('<span class="etq">Diferencias resueltas</span>');
+    if (x.sat_estado === 'VIGENTE') t.push('<span class="etq ok">SAT vigente</span>');
+    else if (x.sat_estado === 'CANCELADA' || x.sat_estado === 'NO_ENCONTRADA') t.push('<span class="etq caduca">' + esc(SAT_TXT[x.sat_estado]) + '</span>');
+    else if (x.sat_estado === 'SIN_VERIFICAR') t.push('<span class="etq pronto">SAT sin verificar</span>');
+    return t.length ? '<div>' + t.join(' ') + '</div>' : '';
+  }
+
+  /** Piezas → "3 cajas + 2" cuando el producto viene en caja. */
+  function piezasTxt(n, p) {
+    var pc = Number(p && p.piezas_caja) || 1;
+    if (pc <= 1 || n < pc) return n + (n === 1 ? ' pieza' : ' piezas');
+    var c = Math.floor(n / pc), r = n % pc;
+    return n + ' piezas (' + c + (c === 1 ? ' caja' : ' cajas') + (r ? ' + ' + r : '') + ')';
+  }
+
+  // ---------- Ajustes: métodos de pago ----------
+
+  function conectarMetodosPago(gen) {
+    var ul = document.getElementById('mpLista');
+    if (!ul) return;
+    function pintar(lista) {
+      if (!vigente(gen) || !document.getElementById('mpLista')) return;
+      ul.innerHTML = lista.map(function (m) {
+        return '<li><strong>' + esc(m.nombre) + '</strong> ' + (m.activo === 'SI' ? '<span class="etq ok">Activo</span>' : '<span class="etq">Desactivado</span>') +
+          '<div class="acciones"><button type="button" class="btn-chico" data-mp="' + esc(m.clave) + '" data-activo="' + (m.activo === 'SI' ? 'NO' : 'SI') + '">' + (m.activo === 'SI' ? 'Desactivar' : 'Activar') + '</button></div></li>';
+      }).join('');
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-mp]'), function (b) {
+        b.onclick = function () {
+          var m = lista.filter(function (x) { return x.clave === b.dataset.mp; })[0];
+          enviando(b, true, '…');
+          llamar('guardarMetodoPago', m.id ? { id: m.id, activo: b.dataset.activo } : { clave: m.clave, activo: b.dataset.activo }).then(function (r) {
+            avisar(m.nombre + (b.dataset.activo === 'SI' ? ' activado: ya sale al cobrar.' : ' desactivado: ya no sale al cobrar.'));
+            if (estado.dv) estado.dv.metodos = r;
+            cargarDatosVentas().catch(function () {});
+            pintar(r);
+          }).catch(function (e) { enviando(b, false); avisarError(e); });
+        };
+      });
+    }
+    llamar('metodosPago').then(pintar).catch(function (e) { if (vigente(gen)) ul.innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>'; });
+    var f = document.getElementById('fMetodo');
+    if (f) f.onsubmit = function (ev) {
+      ev.preventDefault();
+      var nombre = document.getElementById('mpNombre').value.trim();
+      if (!nombre) return avisar('Escribe el nombre del método de pago.', true);
+      var b = f.querySelector('button'); enviando(b, true);
+      llamar('guardarMetodoPago', { nombre: nombre }).then(function (r) {
+        enviando(b, false);
+        document.getElementById('mpNombre').value = '';
+        avisar(nombre + ' agregado.');
+        cargarDatosVentas().catch(function () {});
+        pintar(r);
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- Almacenes: lo pendiente de un almacén o camioneta ----------
+
+  /** Facturas por recibir y cargas pendientes de un almacén o camioneta. */
+  function pintarPendientesAlmacen(u, gen, esPropia) {
+    var caja = document.getElementById('almPendientes');
+    if (!caja) return;
+    var pend = { cargas: null, recibir: null };
+    function pintar() {
+      if (!vigente(gen) || !document.getElementById('almPendientes')) return;
+      var cargas = (pend.cargas || []).filter(function (c) { return c.estado === 'PENDIENTE'; });
+      var recibir = pend.recibir || [];
+      if (!cargas.length && !recibir.length) { caja.innerHTML = ''; return; }
+      caja.innerHTML = '<div class="panel pendientes-alm"><h3>Pendiente aquí</h3><ul class="lista">' +
+        recibir.map(function (e) {
+          return '<li><strong>Mercancía por recibir</strong> <span class="sub">' + esc(e.proveedor || 'Proveedor') + (e.serie_folio ? ' · factura ' + esc(e.serie_folio) : '') + ' · ' + e.renglones.length + (e.renglones.length === 1 ? ' producto' : ' productos') + '</span>' +
+            '<div class="acciones"><button type="button" class="btn-chico" data-recibir="' + esc(e.id) + '">Recibir y escanear</button></div></li>';
+        }).join('') +
+        cargas.map(function (c) {
+          var puedeConfirmar = c.tipo === 'SURTIR' ? (esPropia || rolEf() === 'ADMIN') : puedeP('mover', 'EDITAR');
+          var piezas = c.renglones.reduce(function (s, r) { return s + (Number(r.piezas) || 0); }, 0);
+          return '<li><strong>' + (c.tipo === 'SURTIR' ? 'Surtido ' : 'Descarga ') + esc(c.folio) + '</strong> <span class="sub">' + esc(c.origen) + ' → ' + esc(c.destino) + ' · ' + c.renglones.length + ' productos, ' + piezas + ' piezas · ' + esc(fechaHora(c.fecha)) + '</span>' +
+            (puedeConfirmar ? '<div class="acciones"><button type="button" class="btn-chico" data-carga="' + esc(c.id) + '">' + (c.tipo === 'SURTIR' ? 'Confirmar que llegó' : 'Recibir descarga') + '</button></div>'
+              : '<div class="sub">' + (c.tipo === 'SURTIR' ? 'Falta que el vendedor confirme que lo recibió.' : 'Falta que el almacén la reciba.') + '</div>') + '</li>';
+        }).join('') + '</ul></div>';
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-recibir]'), function (b) { b.onclick = function () { abrir({ p: 'recibir', id: b.dataset.recibir }); }; });
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-carga]'), function (b) { b.onclick = function () { ventanaCarga(b.dataset.carga, cargar); }; });
+    }
+    function cargar() {
+      llamar('listarCargas', { ubicacion_id: u.id }).then(function (r) { pend.cargas = r; pintar(); }).catch(function () {});
+      llamar('listarPorRecibir', { ubicacion_id: u.id }).then(function (r) { pend.recibir = r; pintar(); }).catch(function () {});
+    }
+    cargar();
+  }
+
+  /** Confirmar una carga: el vendedor lo que le llegó (surtido) o el almacén lo que recibe (descarga). */
+  function ventanaCarga(id, alCambiar) {
+    var cuerpo = ventana({ titulo: 'Carga', html: '<p>Cargando…</p>' });
+    llamar('listarCargas', {}).then(function (lista) {
+      var c = (lista || []).filter(function (x) { return x.id === id; })[0];
+      if (!ventanaActual) return;
+      if (!c) { cuerpo.innerHTML = '<p>Esa carga ya no está pendiente.</p>'; return; }
+      document.querySelector('#ventana h2').textContent = (c.tipo === 'SURTIR' ? 'Surtido ' : 'Descarga ') + c.folio;
+      cuerpo.innerHTML = '<p class="sub">' + esc(c.origen) + ' → ' + esc(c.destino) + ' · ' + esc(fechaHora(c.fecha)) + (c.usuario ? ' · ' + esc(c.usuario) : '') + '</p>' +
+        '<p>' + (c.tipo === 'SURTIR' ? 'Cuenta lo que te llegó. Si algo no cuadra, cámbialo: queda en Por revisar.' : 'Cuenta lo que deja el vendedor. Al confirmar, pasa de la camioneta al almacén.') + '</p>' +
+        '<form id="fCarga"><ul class="lista">' + c.renglones.map(function (r, i) {
+          return '<li><strong>' + esc(r.nombre) + '</strong><div class="sub">Se ' + (c.tipo === 'SURTIR' ? 'mandaron' : 'apuntaron') + ' ' + esc(piezasTxt(r.piezas, r)) + '</div>' +
+            '<label for="cgR' + i + '">Llegaron (piezas)</label><input id="cgR' + i + '" data-pid="' + esc(r.producto_id) + '" type="number" min="0" step="1" inputmode="numeric" value="' + esc(r.piezas) + '"></li>';
+        }).join('') + '</ul><label for="cgNota">Nota (opcional)</label><input id="cgNota" maxlength="200">' +
+        '<div class="fila botones"><button type="button" class="btn sec" id="cgNo">Después</button><button type="submit" class="btn">' + (c.tipo === 'SURTIR' ? 'Confirmar que llegó' : 'Recibir descarga') + '</button></div></form>';
+      document.getElementById('cgNo').onclick = function () { cerrarVentana(); };
+      cuerpo.querySelector('#fCarga').onsubmit = function (ev) {
+        ev.preventDefault();
+        var recibidas = Array.prototype.map.call(cuerpo.querySelectorAll('input[data-pid]'), function (x) { return { producto_id: x.dataset.pid, piezas: Math.max(0, Math.floor(Number(x.value) || 0)) }; });
+        var igual = recibidas.every(function (x, i) { return x.piezas === Number(c.renglones[i].piezas); });
+        var b = this.querySelector('button[type=submit]'); enviando(b, true);
+        var d = { id: c.id, nota: document.getElementById('cgNota').value };
+        if (!igual) d.recibidas = JSON.stringify(recibidas);
+        llamar('confirmarCarga', d).then(function (r) {
+          avisar(r.diferencias && r.diferencias.length ? 'Confirmado con diferencias: ' + r.diferencias.join('; ') + '.' : 'Confirmado.');
+          cargarExistencias(true).catch(function () {});
+          cerrarVentana(false, alCambiar);
+        }).catch(function (e) { enviando(b, false); avisarError(e); });
+      };
+    }).catch(function (e) { cuerpo.innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
+  }
+
+  // ---------- surtir camioneta ----------
+
+  /** Renglón editable de una lista de piezas (surtir y descargar): cajas y piezas sueltas. */
+  function piezasDeCampos(caja, i, pc) {
+    var c = caja.querySelector('[data-c="' + i + '"]'), pz = caja.querySelector('[data-pz="' + i + '"]');
+    return (pc > 1 && c ? Math.max(0, Math.floor(Number(c.value) || 0)) * pc : 0) + Math.max(0, Math.floor(Number(pz && pz.value) || 0));
+  }
+  function camposPiezas(i, piezas, pc) {
+    if (pc > 1) {
+      return '<div class="fila"><div><label>Cajas de ' + pc + '</label><input data-c="' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + (Math.floor(piezas / pc) || '') + '"></div>' +
+        '<div><label>Piezas sueltas</label><input data-pz="' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + (piezas % pc || '') + '"></div></div>';
+    }
+    return '<div class="fila"><div><label>Piezas</label><input data-pz="' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + (piezas || '') + '"></div><div></div></div>';
+  }
+
+  function vistaSurtir(st) {
+    var gen = estado.gen;
+    var u = estado.ubicaciones.filter(function (x) { return x.id === st.id; })[0];
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← ' + esc(u ? u.nombre : 'Almacenes') + '</button><h2>Surtir ' + esc(u ? u.nombre : 'camioneta') + '</h2>' +
+      '<p class="sub">Propone lo vendido desde la última carga y lo que está bajo el mínimo de esta camioneta. Ajusta y confirma: sale del almacén general con los lotes que caducan antes; el vendedor confirma que lo recibió.</p>' +
+      '<div class="panel">' + buscador('suBus', 'suEsc', '', 'Buscar o escanear para agregar') + '<ul id="suSug" class="lista sugerencias"></ul></div>' +
+      '<div id="suEstado" class="sub"></div><ul id="suLista" class="lista"><li>Cargando…</li></ul>' +
+      '<div class="panel"><label for="suNota">Nota (opcional)</label><input id="suNota" maxlength="200"><div id="suTotal" class="sub"></div>' +
+      '<button type="button" class="btn" id="suConfirmar">Confirmar y surtir</button></div>';
+    document.getElementById('volver').onclick = function () { regresar('almacenes'); };
+    var items = [], enGeneral = {}, ultimo = -1;
+    function leerCampos() {
+      var ul = document.getElementById('suLista');
+      items.forEach(function (x, i) {
+        if (!ul.querySelector('[data-pz="' + i + '"]')) return;
+        x.piezas = piezasDeCampos(ul, i, x.piezas_caja);
+        var m = ul.querySelector('[data-min="' + i + '"]');
+        if (m) x.minimo_nuevo = m.value === '' ? null : Math.max(0, Math.floor(Number(m.value) || 0));
+      });
+    }
+    function pintar() {
+      if (!vigente(gen)) return;
+      var ul = document.getElementById('suLista');
+      ul.innerHTML = items.length ? items.map(function (x, i) {
+        var gral = enGeneral[x.producto_id] || 0;
+        return '<li class="renglon' + (i === ultimo ? ' reciente' : '') + (x.piezas > gral ? ' falta' : '') + '"><div class="mov-cab"><strong>' + esc(x.nombre) + '</strong><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar">×</button></div>' +
+          '<div class="sub">' + (x.motivo ? esc(x.motivo) + ' · ' : '') + (x.vendido ? 'vendido ' + x.vendido + ' · ' : '') + 'hay en la camioneta ' + (x.hay || 0) + ' · en el general ' + gral + '</div>' +
+          camposPiezas(i, x.piezas, x.piezas_caja) +
+          '<label for="suMin' + i + '">Mínimo en esta camioneta (piezas)</label><input id="suMin' + i + '" data-min="' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + esc(x.minimo_nuevo !== undefined && x.minimo_nuevo !== null ? x.minimo_nuevo : (x.minimo || '')) + '" placeholder="Sin mínimo">' +
+          (x.piezas > gral ? '<div class="error-txt">En el almacén general solo hay ' + gral + '.</div>' : '') + '</li>';
+      }).join('') : '<li class="sub">Nada que surtir por ahora. Busca o escanea para agregar.</li>';
+      Array.prototype.forEach.call(ul.querySelectorAll('input'), function (el) { el.onchange = function () { leerCampos(); total(); }; });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-quitar]'), function (b) { b.onclick = function () { leerCampos(); items.splice(Number(b.dataset.quitar), 1); ultimo = -1; pintar(); }; });
+      total();
+    }
+    function total() {
+      var n = items.filter(function (x) { return x.piezas > 0; });
+      document.getElementById('suTotal').textContent = n.length ? n.length + (n.length === 1 ? ' producto, ' : ' productos, ') + n.reduce(function (s, x) { return s + x.piezas; }, 0) + ' piezas.' : '';
+    }
+    function agregar(p, piezas) {
+      leerCampos();
+      var i = -1;
+      items.forEach(function (x, k) { if (x.producto_id === p.id) i = k; });
+      if (i < 0) { items.push({ producto_id: p.id, nombre: p.nombre, piezas_caja: Number(p.piezas_caja) || 1, piezas: 0, hay: 0, minimo: 0, vendido: 0, motivo: 'agregado' }); i = items.length - 1; }
+      items[i].piezas += piezas;
+      ultimo = i;
+      pintar();
+      avisar(p.nombre + ': ' + items[i].piezas + ' piezas.');
+    }
+    document.getElementById('suBus').oninput = function () {
+      var q = this.value.trim();
+      var lista = q ? buscarProductos(q).filter(function (p) { return p.activo === 'SI'; }).slice(0, 8) : [];
+      document.getElementById('suSug').innerHTML = lista.map(function (p) { return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">en el general ' + (enGeneral[p.id] || 0) + '</span></li>'; }).join('');
+      Array.prototype.forEach.call(document.querySelectorAll('#suSug li[data-id]'), function (li) {
+        li.onclick = function () { document.getElementById('suBus').value = ''; document.getElementById('suSug').innerHTML = ''; agregar(productoPorId(li.dataset.id), 0); };
+      });
+    };
+    conEscaner('suEsc', function (codigo) {
+      if (!vigente(gen)) return;
+      var info = codigoInfo(codigo);
+      if (!info) return avisar('Ningún producto tiene el código ' + codigoParaGuardar(codigo) + '.', true);
+      agregar(info.p, info.tipo === 'caja' ? (Number(info.p.piezas_caja) || 1) : 1);
+    }, { limpiar: true });
+    llamar('propuestaSurtir', { ubicacion_id: st.id }).then(function (r) {
+      if (!vigente(gen)) return;
+      (r.en_general || []).forEach(function (x) { enGeneral[x[0]] = (Number(x[1]) || 0) + (Number(x[2]) || 0); });
+      items = r.items.map(function (x) { return Object.assign({}, x, { piezas: x.propuesta }); });
+      document.getElementById('suEstado').textContent = (r.desde ? 'Lo vendido desde la última carga (' + fechaHora(r.desde) + ').' : 'Sin cargas anteriores: solo lo que está bajo su mínimo.') +
+        (r.pendientes && r.pendientes.length ? ' Falta que el vendedor confirme: ' + r.pendientes.join(', ') + '.' : '');
+      pintar();
+    }).catch(function (e) { if (vigente(gen)) document.getElementById('suLista').innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>'; });
+    document.getElementById('suConfirmar').onclick = function () {
+      leerCampos();
+      var b = this;
+      var lineas = items.filter(function (x) { return x.piezas > 0 || (x.minimo_nuevo !== undefined && x.minimo_nuevo !== null && x.minimo_nuevo !== (x.minimo || 0)); }).map(function (x) {
+        var l = { producto_id: x.producto_id, piezas: x.piezas };
+        if (x.minimo_nuevo !== undefined && x.minimo_nuevo !== null && x.minimo_nuevo !== (x.minimo || 0)) l.minimo = x.minimo_nuevo;
+        return l;
+      });
+      if (!lineas.length) return avisar('Escribe cuántas piezas de al menos un producto.', true);
+      var falta = items.filter(function (x) { return x.piezas > (enGeneral[x.producto_id] || 0); })[0];
+      if (falta) return avisar(falta.nombre + ': en el almacén general solo hay ' + (enGeneral[falta.producto_id] || 0) + '.', true);
+      enviando(b, true);
+      llamar('surtirCamioneta', { ubicacion_id: st.id, lineas: JSON.stringify(lineas), nota: document.getElementById('suNota').value, envio_id: nuevoClienteId() }).then(function (r) {
+        avisar(r.folio ? 'Surtido ' + r.folio + ': ' + r.productos + ' productos, ' + r.piezas + ' piezas. Falta que el vendedor confirme.' : 'Mínimos guardados.');
+        cargarExistencias(true).catch(function () {});
+        if (vigente(gen)) regresar('almacenes');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- descargar camioneta ----------
+
+  function vistaDescargar(st) {
+    var gen = estado.gen;
+    var u = estado.ubicaciones.filter(function (x) { return x.id === st.id; })[0];
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← ' + esc(u ? u.nombre : 'Almacenes') + '</button><h2>Descargar ' + esc(u ? u.nombre : 'camioneta') + '</h2>' +
+      '<p class="sub">Escanea lo que dejas en el almacén general (cada código suma). El almacén lo cuenta y lo recibe; hasta entonces sigue en la camioneta.</p>' +
+      '<div class="panel">' + buscador('dcBus', 'dcEsc', '', 'Buscar o escanear') + '<ul id="dcSug" class="lista sugerencias"></ul></div>' +
+      '<ul id="dcLista" class="lista"></ul>' +
+      '<div class="panel"><label for="dcNota">Nota (opcional)</label><input id="dcNota" maxlength="200"><div id="dcTotal" class="sub"></div>' +
+      '<button type="button" class="btn" id="dcConfirmar">Mandar al almacén</button></div>';
+    document.getElementById('volver').onclick = function () { regresar('almacenes'); };
+    var items = [], ultimo = -1;
+    function hayEnCam(pid) {
+      var n = 0;
+      ((estado.ex && estado.ex.filas) || []).forEach(function (e) { if (e.ubicacion_id === st.id && e.producto_id === pid) n += (Number(e.F) || 0) + (Number(e.NF) || 0); });
+      return n;
+    }
+    function leerCampos() {
+      var ul = document.getElementById('dcLista');
+      items.forEach(function (x, i) { if (ul.querySelector('[data-pz="' + i + '"]')) x.piezas = piezasDeCampos(ul, i, x.piezas_caja); });
+    }
+    function pintar() {
+      if (!vigente(gen)) return;
+      var ul = document.getElementById('dcLista');
+      ul.innerHTML = items.length ? items.map(function (x, i) {
+        var hay = hayEnCam(x.producto_id);
+        return '<li class="renglon' + (i === ultimo ? ' reciente' : '') + (x.piezas > hay ? ' falta' : '') + '"><div class="mov-cab"><strong>' + esc(x.nombre) + '</strong><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar">×</button></div>' +
+          '<div class="sub">En la camioneta: ' + hay + '</div>' + camposPiezas(i, x.piezas, x.piezas_caja) + '</li>';
+      }).join('') : '<li class="sub">Escanea o busca lo que dejas.</li>';
+      Array.prototype.forEach.call(ul.querySelectorAll('input'), function (el) { el.onchange = function () { leerCampos(); total(); }; });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-quitar]'), function (b) { b.onclick = function () { leerCampos(); items.splice(Number(b.dataset.quitar), 1); ultimo = -1; pintar(); }; });
+      total();
+    }
+    function total() {
+      document.getElementById('dcTotal').textContent = items.length ? items.length + (items.length === 1 ? ' producto, ' : ' productos, ') + items.reduce(function (s, x) { return s + x.piezas; }, 0) + ' piezas.' : '';
+    }
+    function agregar(p, piezas) {
+      leerCampos();
+      var i = -1;
+      items.forEach(function (x, k) { if (x.producto_id === p.id) i = k; });
+      if (i < 0) { items.push({ producto_id: p.id, nombre: p.nombre, piezas_caja: Number(p.piezas_caja) || 1, piezas: 0 }); i = items.length - 1; }
+      items[i].piezas += piezas;
+      ultimo = i;
+      pintar();
+      avisar(p.nombre + ': ' + items[i].piezas + ' piezas.');
+    }
+    document.getElementById('dcBus').oninput = function () {
+      var q = this.value.trim();
+      var lista = q ? buscarProductos(q).filter(function (p) { return hayEnCam(p.id) > 0; }).slice(0, 8) : [];
+      document.getElementById('dcSug').innerHTML = lista.map(function (p) { return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong> <span class="sub">hay ' + hayEnCam(p.id) + '</span></li>'; }).join('') ||
+        (q ? '<li class="sub">Nada de eso en la camioneta.</li>' : '');
+      Array.prototype.forEach.call(document.querySelectorAll('#dcSug li[data-id]'), function (li) {
+        li.onclick = function () { document.getElementById('dcBus').value = ''; document.getElementById('dcSug').innerHTML = ''; agregar(productoPorId(li.dataset.id), 1); };
+      });
+    };
+    conEscaner('dcEsc', function (codigo) {
+      if (!vigente(gen)) return;
+      var info = codigoInfo(codigo);
+      if (!info) return avisar('Ningún producto tiene el código ' + codigoParaGuardar(codigo) + '.', true);
+      agregar(info.p, info.tipo === 'caja' ? (Number(info.p.piezas_caja) || 1) : 1);
+    }, { limpiar: true });
+    existenciasGuardadas();
+    pintar();
+    cargarExistencias(false).then(function () { if (vigente(gen)) pintar(); }).catch(function () {});
+    document.getElementById('dcConfirmar').onclick = function () {
+      leerCampos();
+      var b = this;
+      var lineas = items.filter(function (x) { return x.piezas > 0; }).map(function (x) { return { producto_id: x.producto_id, piezas: x.piezas }; });
+      if (!lineas.length) return avisar('Escanea o agrega lo que dejas.', true);
+      enviando(b, true);
+      llamar('descargarCamioneta', { ubicacion_id: st.id, lineas: JSON.stringify(lineas), nota: document.getElementById('dcNota').value }).then(function (r) {
+        avisar('Descarga ' + r.folio + ' lista: el almacén la recibe.');
+        if (vigente(gen)) regresar('almacenes');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- recibir una factura que quedó por recibir (cotejo escaneando) ----------
+
+  function vistaRecibir(st) {
+    var gen = estado.gen;
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Regresar</button><h2>Recibir mercancía</h2><div id="rcCab"><p>Cargando…</p></div>' +
+      '<div class="panel">' + buscador('rcBus', 'rcEsc', '', 'Escanear o buscar lo que llegó') + '<ul id="rcSug" class="lista sugerencias"></ul>' +
+      '<div class="acciones"><button type="button" class="btn-chico" id="rcTodo">Llegó todo completo</button><button type="button" class="btn-chico" id="rcCero">Empezar en 0</button></div></div>' +
+      '<ul id="rcLista" class="lista"></ul>' +
+      '<div class="panel"><label for="rcNota">Nota (opcional)</label><input id="rcNota" maxlength="200"><div id="rcTotal" class="sub"></div>' +
+      '<button type="button" class="btn" id="rcGuardar">Guardar lo que llegó</button></div>';
+    document.getElementById('volver').onclick = function () { regresar('almacenes'); };
+    var ent = null, lineas = [], ultimo = -1;
+    function pintar() {
+      if (!vigente(gen) || !ent) return;
+      var ul = document.getElementById('rcLista');
+      ul.innerHTML = lineas.map(function (l, i) {
+        var p = productoPorId(l.producto_id) || { nombre: l.nombre, piezas_caja: 1 };
+        var pc = Number(p.piezas_caja) || 1;
+        var meta = l.factura || l.pedido;
+        var cuadra = meta ? l.piezas === meta : null;
+        return '<li class="renglon' + (i === ultimo ? ' reciente' : '') + (cuadra === null ? '' : (cuadra ? ' cuadra' : ' no-cuadra')) + '" data-i="' + i + '"><div class="mov-cab"><strong>' + esc(p.nombre) + '</strong>' +
+          (l.extra ? '<button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar">×</button>' : '') + '</div>' +
+          '<div class="cotejo ' + (cuadra === false ? 'no-cuadra' : 'cuadra') + '">' + (l.factura ? 'Factura: <b>' + l.factura + '</b> · ' : (l.extra ? 'No viene en la factura · ' : '')) + (l.pedido ? 'Pedido: <b>' + l.pedido + '</b> · ' : '') + 'Llegó: <b>' + l.piezas + '</b>' + (cuadra === null ? '' : (cuadra ? ' ✓' : ' ✗')) + '</div>' +
+          camposPiezas(i, l.piezas, pc) +
+          '<div class="fila"><div><label>Lote</label><input data-lote="' + i + '" maxlength="40" value="' + esc(l.lote || '') + '" placeholder="Opcional"></div><div><label>Caducidad</label><input data-cad="' + i + '" type="date" value="' + esc(l.caducidad || '') + '"></div></div></li>';
+      }).join('');
+      Array.prototype.forEach.call(ul.querySelectorAll('input'), function (el) {
+        el.onchange = function () { leer(); pintar(); };
+      });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-quitar]'), function (b) { b.onclick = function () { leer(); lineas.splice(Number(b.dataset.quitar), 1); pintar(); }; });
+      var dif = lineas.filter(function (l) { return (l.factura || l.pedido) && l.piezas !== (l.factura || l.pedido); }).length + lineas.filter(function (l) { return l.extra && l.piezas; }).length;
+      document.getElementById('rcTotal').textContent = lineas.reduce(function (s, l) { return s + l.piezas; }, 0) + ' piezas · ' + (dif ? dif + (dif === 1 ? ' renglón no cuadra' : ' renglones no cuadran') + ' con la factura' : 'todo cuadra con la factura');
+    }
+    function leer() {
+      var ul = document.getElementById('rcLista');
+      lineas.forEach(function (l, i) {
+        var p = productoPorId(l.producto_id) || { piezas_caja: 1 };
+        if (ul.querySelector('[data-pz="' + i + '"]')) l.piezas = piezasDeCampos(ul, i, Number(p.piezas_caja) || 1);
+        var lo = ul.querySelector('[data-lote="' + i + '"]'), ca = ul.querySelector('[data-cad="' + i + '"]');
+        if (lo) l.lote = lo.value.trim();
+        if (ca) l.caducidad = ca.value;
+      });
+    }
+    function sumar(p, piezas, lote, cad) {
+      leer();
+      var i = -1;
+      lineas.forEach(function (l, k) { if (l.producto_id === p.id && (!lote || !l.lote || normal(l.lote) === normal(lote))) { if (i < 0) i = k; } });
+      if (i < 0) { lineas.push({ producto_id: p.id, nombre: p.nombre, factura: 0, pedido: 0, piezas: 0, lote: lote || '', caducidad: cad || '', extra: true }); i = lineas.length - 1; }
+      var l = lineas[i];
+      if (lote && !l.lote) l.lote = lote;
+      if (cad && !l.caducidad) l.caducidad = cad;
+      l.piezas += piezas;
+      ultimo = i;
+      pintar();
+      avisar(p.nombre + ': ' + l.piezas + (l.factura ? ' de ' + l.factura : '') + ' piezas.');
+    }
+    document.getElementById('rcTodo').onclick = function () { leer(); lineas.forEach(function (l) { if (!l.extra) l.piezas = l.factura || l.pedido; }); pintar(); };
+    document.getElementById('rcCero').onclick = function () { leer(); lineas.forEach(function (l) { l.piezas = 0; }); pintar(); };
+    document.getElementById('rcBus').oninput = function () {
+      var q = this.value.trim();
+      var lista = q ? buscarProductos(q).filter(function (p) { return p.activo === 'SI'; }).slice(0, 8) : [];
+      document.getElementById('rcSug').innerHTML = lista.map(function (p) { return '<li class="clic" data-id="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong></li>'; }).join('');
+      Array.prototype.forEach.call(document.querySelectorAll('#rcSug li[data-id]'), function (li) {
+        li.onclick = function () { document.getElementById('rcBus').value = ''; document.getElementById('rcSug').innerHTML = ''; sumar(productoPorId(li.dataset.id), 1); };
+      });
+    };
+    conEscaner('rcEsc', function (codigo) {
+      if (!vigente(gen) || !ent) return;
+      var info = codigoInfo(codigo);
+      if (!info) return avisar('Ningún producto tiene el código ' + codigoParaGuardar(codigo) + '.', true);
+      sumar(info.p, info.tipo === 'caja' ? (Number(info.p.piezas_caja) || 1) : 1, info.lote, info.caducidad);
+    }, { limpiar: true });
+    llamar('listarPorRecibir', {}).then(function (lista) {
+      if (!vigente(gen)) return;
+      ent = (lista || []).filter(function (e) { return e.id === st.id; })[0];
+      if (!ent) { document.getElementById('rcCab').innerHTML = '<div class="panel"><p>Esa mercancía ya se recibió o no te toca recibirla.</p></div>'; return; }
+      document.getElementById('rcCab').innerHTML = '<div class="resumen"><strong>' + esc(ent.proveedor || 'Proveedor') + '</strong>' + (ent.serie_folio ? ' · factura ' + esc(ent.serie_folio) : '') +
+        '<div class="sub">Para ' + esc(ent.almacen) + ' · cargada por ' + esc(ent.usuario) + ' · ' + esc(fechaHora(ent.fecha)) + '</div></div>' +
+        '<p class="sub">Escanea lo que llegó (cada código suma; el de la caja suma sus piezas) y pon lote y caducidad. Verde cuadra con la factura; rojo falta o sobra y queda en Por revisar.</p>';
+      lineas = ent.renglones.map(function (r) { return { producto_id: r.producto_id, nombre: r.nombre, factura: r.cantidad_factura, pedido: r.cantidad_pedido, piezas: 0, lote: '', caducidad: '' }; });
+      pintar();
+    }).catch(function (e) { if (vigente(gen)) document.getElementById('rcCab').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
+    document.getElementById('rcGuardar').onclick = function () {
+      if (!ent) return;
+      leer();
+      var b = this;
+      if (!lineas.some(function (l) { return l.piezas > 0; })) return avisar('No has escaneado nada. Si no llegó nada, déjala pendiente.', true);
+      enviando(b, true);
+      llamar('recibirEntrada', { entrada_id: ent.id, nota: document.getElementById('rcNota').value, lineas: JSON.stringify(lineas.filter(function (l) { return l.piezas > 0; }).map(function (l) {
+        return { producto_id: l.producto_id, piezas: l.piezas, lote: l.lote || '', caducidad: l.caducidad || '' };
+      })) }).then(function (r) {
+        avisar(r.cotejo === 'DIFERENCIA' ? 'Recibido con diferencias: ' + r.diferencias.join('; ') + '. Queda en Por revisar.' : 'Recibido: todo cuadra con la factura.');
+        cargarExistencias(true).catch(function () {});
+        if (vigente(gen)) regresar('almacenes');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- detalle de una entrada (cotejo, SAT, renglones) ----------
+
+  function detalleEntrada(id, alCambiar) {
+    if (!id) return;
+    var cuerpo = ventana({ titulo: 'Entrada', html: '<p>Cargando…</p>' });
+    llamar('detalleEntrada', { id: id }).then(function (e) {
+      if (!ventanaActual) return;
+      document.querySelector('#ventana h2').textContent = 'Entrada ' + e.folio;
+      var verCostos = puedeP('costos', 'VER');
+      cuerpo.innerHTML = '<p><strong>' + esc(e.proveedor || (e.con_factura ? 'Proveedor' : 'Captura a mano')) + '</strong>' + (e.serie_folio ? ' · factura ' + esc(e.serie_folio) : '') + '</p>' +
+        '<p class="sub">' + esc(e.almacen) + ' · ' + (e.clase === 'NF' ? 'No facturado' : 'Facturado') + ' · ' + esc(fechaHora(e.fecha)) + (e.usuario ? ' · ' + esc(e.usuario) : '') +
+        (e.recibe && e.fecha_recibe ? ' · recibió ' + esc(e.recibe) : '') + (verCostos && e.total ? ' · total ' + esc(dinero(e.total)) : '') + '</p>' +
+        etiquetasEntrada(e) + (e.con_factura && e.sat_estado ? htmlSat(e.sat_estado) : '') +
+        (e.nota_cotejo ? '<p class="sub">Nota: ' + esc(e.nota_cotejo) + '</p>' : '') +
+        (e.cotejo_detalle && e.cotejo_detalle.length && e.cotejo ? '<h3>Cotejo</h3><div class="tabla-scroll"><table><tr><th>Producto</th><th>Pedido</th><th>Factura</th><th>Llegó</th></tr>' + e.cotejo_detalle.map(function (x) {
+          return '<tr class="' + (x.cuadra ? 'cuadra' : 'no-cuadra') + '"><td>' + esc(x.nombre) + '</td><td>' + (x.pedido || '—') + '</td><td>' + (x.factura || '—') + '</td><td>' + x.recibido + '</td></tr>';
+        }).join('') + '</table></div>' : '') +
+        '<h3>Renglones</h3><ul class="lista">' + e.renglones.map(function (r) {
+          return '<li><strong>' + esc(r.nombre) + '</strong><div class="sub">' + (r.lote ? 'Lote ' + esc(r.lote) + (r.caducidad ? ' · cad. ' + esc(r.caducidad) : '') + ' · ' : '') + esc(piezasTxt(r.cantidad, r)) +
+            (verCostos && r.costo_unit ? ' · costo ' + esc(dinero(r.costo_unit)) + ' por pieza' : '') + '</div>' + (r.descripcion ? '<div class="sub">Factura: ' + esc(r.descripcion) + '</div>' : '') + '</li>';
+        }).join('') + '</ul>' +
+        '<div class="acciones">' + (e.estado === 'POR_RECIBIR' ? '<button type="button" class="btn-chico" id="deRecibir">Recibir y escanear</button>' : '') +
+        (e.con_factura && e.sat_estado !== 'VIGENTE' && e.sat_estado !== 'CANCELADA' ? '<button type="button" class="btn-chico" id="deSat">Verificar con el SAT</button>' : '') +
+        (e.cotejo === 'DIFERENCIA' && (puedeP('entradas', 'EDITAR') || puedeP('costos', 'VER')) ? '<button type="button" class="btn-chico" id="deResolver">Resolver diferencias</button>' : '') + '</div>';
+      var b;
+      if ((b = document.getElementById('deRecibir'))) b.onclick = function () { cerrarVentana(false, function () { abrir({ p: 'recibir', id: e.id }); }); };
+      if ((b = document.getElementById('deSat'))) b.onclick = function () {
+        enviando(b, true, 'Preguntando al SAT…');
+        llamar('verificarSat', { entrada_id: e.id }).then(function (r) { avisar(SAT_TXT[r.sat_estado] || r.sat_estado); cerrarVentana(false, function () { detalleEntrada(id, alCambiar); if (alCambiar) alCambiar(); }); })
+          .catch(function (er) { enviando(b, false); avisarError(er); });
+      };
+      if ((b = document.getElementById('deResolver'))) b.onclick = function () { cerrarVentana(false, function () { resolverCotejo({ entrada_id: e.id, proveedor: e.proveedor, serie_folio: e.serie_folio }, alCambiar); }); };
+    }).catch(function (er) { cuerpo.innerHTML = '<p class="error-txt">' + esc(errorTexto(er)) + '</p>'; });
+  }
+
+  /** Resolver las diferencias de una factura (con nota): pasa a por pagar. */
+  function resolverCotejo(x, alCambiar) {
+    var cuerpo = ventana({ titulo: 'Resolver diferencias', html: '<form id="fCot"><p><strong>' + esc(x.proveedor || 'Proveedor') + '</strong>' + (x.serie_folio ? ' · factura ' + esc(x.serie_folio) : '') + '</p>' +
+      '<p class="sub">Di cómo se resolvió (nota de crédito, llegó después, se pagará completa…). La factura pasa a cuentas por pagar.</p>' +
+      '<label for="rcoNota">Cómo se resolvió <span class="obligatorio">*</span></label><input id="rcoNota" maxlength="200" required>' +
+      '<div class="fila botones"><button type="button" class="btn sec" id="rcoNo">Regresar</button><button type="submit" class="btn">Resolver</button></div></form>' });
+    document.getElementById('rcoNo').onclick = function () { cerrarVentana(); };
+    cuerpo.querySelector('#fCot').onsubmit = function (ev) {
+      ev.preventDefault();
+      var nota = document.getElementById('rcoNota').value.trim();
+      if (!nota) return avisar('Escribe cómo se resolvió.', true);
+      var b = this.querySelector('button[type=submit]'); enviando(b, true);
+      llamar('resolverCotejo', { entrada_id: x.entrada_id, nota: nota }).then(function () { avisar('Diferencias resueltas: la factura pasa a por pagar.'); cerrarVentana(false, alCambiar); })
+        .catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- Facturación (aparte de Ventas): Por facturar y Cierre de mes ----------
+
+  function vistaFacturacion(st) {
+    st = st || {};
+    if (!puedeP('facturar', 'VER')) { $vista.innerHTML = '<div class="panel"><p>Tu perfil no tiene permiso de facturación.</p></div>'; return; }
+    var secs = [{ id: 'facturar', texto: 'Por facturar' }, { id: 'mes', texto: 'Cierre de mes' }];
+    var sub = st.sub === 'mes' ? 'mes' : 'facturar';
+    $vista.innerHTML = '<h2>Facturación</h2><div class="tramos fa-secciones" role="group" aria-label="Apartados de facturación">' + secs.map(function (s) {
+      return '<button type="button" class="tramo' + (s.id === sub ? ' activo' : '') + '" data-sub="' + s.id + '" aria-pressed="' + (s.id === sub) + '">' + esc(s.texto) + '</button>';
+    }).join('') + '</div><div id="faCuerpo"><p>Cargando…</p></div>';
+    Array.prototype.forEach.call(document.querySelectorAll('.fa-secciones button'), function (b) {
+      b.onclick = function () { recordar({ sub: b.dataset.sub }); mostrar(Object.assign({}, history.state, { sub: b.dataset.sub })); };
+    });
+    var gen = estado.gen;
+    // Los nombres de los métodos de pago y los clientes vienen con los datos de ventas.
+    if (!estado.dv) { var g = leer(claveCache('datosVentas', {})); if (g && g.data) estado.dv = g.data; }
+    (sub === 'mes' ? apMes : apFacturar)(document.getElementById('faCuerpo'), gen, st);
+  }
+
+  /** Detalle de un producto en el cierre de mes: notas que lo vendieron y (con costos) compras que lo trajeron. */
+  function detalleCierreProducto(mes, productoId, gen) {
+    var cuerpo = ventana({ titulo: 'Producto en el cierre', html: '<p>Cargando…</p>' });
+    llamar('detalleCierreProducto', { mes: mes, producto_id: productoId }).then(function (r) {
+      if (!ventanaActual) return;
+      document.querySelector('#ventana h2').textContent = r.nombre;
+      cuerpo.innerHTML = '<p class="sub">' + esc(r.sku) + ' · ' + esc(r.mes) + '</p>' +
+        '<h3>Notas que lo vendieron con factura o de lo facturado</h3><ul class="lista" id="dcpNotas">' + (r.notas.length ? r.notas.map(function (n) {
+          return '<li class="clic" data-venta="' + esc(n.venta_id) + '"><div class="mov-cab"><strong>' + esc(n.folio) + '</strong><span>' + esc(dinero(n.importe)) + '</span></div>' +
+            '<div class="sub">' + esc(fechaHora(n.fecha)) + ' · ' + esc(n.cliente) + ' · ' + n.piezas + ' piezas · ' + (n.sin_factura ? '<b>sin factura, salió de lo facturado</b>' : (n.factura ? 'factura ' + esc(n.factura) : 'por facturar')) + '</div></li>';
+        }).join('') : '<li class="sub">Ninguna en el mes.</li>') + '</ul>' +
+        (r.ver_entradas ? '<h3>Compras facturadas del mes</h3><ul class="lista" id="dcpEntradas">' + ((r.entradas || []).length ? r.entradas.map(function (e) {
+          return '<li class="clic" data-entrada="' + esc(e.entrada_id) + '"><div class="mov-cab"><strong>' + esc(e.proveedor || 'Proveedor') + '</strong><span>' + e.piezas + ' piezas</span></div>' +
+            '<div class="sub">' + esc(fechaHora(e.fecha)) + (e.serie_folio ? ' · factura ' + esc(e.serie_folio) : '') + (e.costo_unit ? ' · costo ' + esc(dinero(e.costo_unit)) + ' por pieza' : '') + '</div></li>';
+        }).join('') : '<li class="sub">Ninguna en el mes.</li>') + '</ul>' : '');
+      Array.prototype.forEach.call(cuerpo.querySelectorAll('li[data-venta]'), function (li) {
+        li.onclick = function () { cerrarVentana(false, function () { detalleNota(li.dataset.venta, gen); }); };
+      });
+      Array.prototype.forEach.call(cuerpo.querySelectorAll('li[data-entrada]'), function (li) {
+        li.onclick = function () { cerrarVentana(false, function () { detalleEntrada(li.dataset.entrada); }); };
+      });
+    }).catch(function (e) { cuerpo.innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
+  }
+
+  // ---------- pedidos a proveedor ----------
+
+  function vistaPedidosProveedor() {
+    var gen = estado.gen;
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Productos</button><h2>Pedidos a proveedores</h2>' +
+      '<p class="sub">Lo que hay que resurtir, agrupado por el proveedor de la última factura de cada producto. Propone pedir hasta el doble del mínimo, más lo que falta para pedidos de clientes y menos lo ya pedido. Al lado, el último costo de cada proveedor; el más barato va marcado.</p>' +
+      '<div id="ppCuerpo"><p>Cargando…</p></div>';
+    document.getElementById('volver').onclick = function () { regresar('productos'); };
+    var datos = null;
+    function cargar() {
+      llamar('resurtirProveedores', {}).then(function (r) { if (!vigente(gen)) return; datos = r; pintar(); })
+        .catch(function (e) { if (vigente(gen)) document.getElementById('ppCuerpo').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
+    }
+    function pintar() {
+      var caja = document.getElementById('ppCuerpo');
+      caja.innerHTML = (datos.pedidos.length ? '<div class="panel"><h3>Pedidos abiertos</h3><ul class="lista">' + datos.pedidos.map(function (p) {
+        return '<li><strong>' + esc(p.folio) + '</strong> · ' + esc(p.proveedor) + ' <span class="sub">' + esc(fechaHora(p.fecha)) + ' · ' + p.renglones.length + ' productos</span>' +
+          '<div class="sub">' + esc(p.renglones.map(function (x) { return x.nombre + ' ' + x.piezas; }).join(' · ')) + '</div>' +
+          '<div class="acciones"><button type="button" class="btn-chico" data-cancelar="' + esc(p.id) + '">Cancelar pedido</button></div></li>';
+      }).join('') + '</ul><p class="sub">Al llegar la factura, elige el pedido en Entradas para cotejar pedido, factura y lo que llegó.</p></div>' : '') +
+        (datos.grupos.length ? datos.grupos.map(function (g, gi) {
+          return '<div class="panel" data-grupo="' + gi + '"><h3>' + esc(g.proveedor) + '</h3>' +
+            (!g.proveedor_id ? '<label for="ppProv' + gi + '">¿A qué proveedor se pide?</label><select id="ppProv' + gi + '"><option value="">Elige</option>' + datos.proveedores.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.nombre) + '</option>'; }).join('') + '</select>' : '') +
+            '<ul class="lista">' + g.items.map(function (x, i) {
+              return '<li><label class="casilla"><input type="checkbox" data-sel="' + gi + ':' + i + '"' + (x.sugerido > 0 ? ' checked' : '') + '> <strong>' + esc(x.nombre) + '</strong></label>' +
+                '<div class="sub">Hay ' + x.hay + (x.minimo ? ' · mínimo ' + x.minimo : '') + (x.para_pedidos ? ' · faltan ' + x.para_pedidos + ' para pedidos' : '') + (x.ya_pedido ? ' · ya pedido ' + x.ya_pedido : '') + '</div>' +
+                '<label>Pedir (piezas)</label><input data-pp="' + gi + ':' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + (x.sugerido || '') + '">' +
+                (x.costos.length ? '<div class="sub">' + x.costos.map(function (c) {
+                  return (c.proveedor_id === x.mas_barato ? '<b>★ ' : '') + esc(c.proveedor) + ' ' + esc(dinero(c.costo)) + (c.proveedor_id === x.mas_barato ? '</b>' : '');
+                }).join(' · ') + (x.habitual_es_barato ? '' : ' <span class="etq pronto">Otro proveedor es más barato</span>') + '</div>' : '<div class="sub">Sin costos de factura todavía.</div>') + '</li>';
+            }).join('') + '</ul><button type="button" class="btn" data-armar="' + gi + '">Armar pedido a ' + esc(g.proveedor_id ? g.proveedor : 'este proveedor') + '</button></div>';
+        }).join('') : '<div class="panel"><p>Nada por resurtir: todo está arriba de su mínimo.</p></div>');
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-cancelar]'), function (b) {
+        b.onclick = function () {
+          enviando(b, true, '…');
+          llamar('cancelarPedidoProveedor', { id: b.dataset.cancelar }).then(function () { avisar('Pedido cancelado.'); cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); });
+        };
+      });
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-armar]'), function (b) {
+        b.onclick = function () {
+          var gi = Number(b.dataset.armar), g = datos.grupos[gi];
+          var prov = g.proveedor_id || (document.getElementById('ppProv' + gi) || {}).value;
+          if (!prov) return avisar('Elige a qué proveedor se pide.', true);
+          var renglones = [];
+          g.items.forEach(function (x, i) {
+            var sel = caja.querySelector('[data-sel="' + gi + ':' + i + '"]'), n = caja.querySelector('[data-pp="' + gi + ':' + i + '"]');
+            var pz = Math.max(0, Math.floor(Number(n && n.value) || 0));
+            if (sel && sel.checked && pz > 0) renglones.push({ producto_id: x.producto_id, piezas: pz });
+          });
+          if (!renglones.length) return avisar('Palomea al menos un producto con cantidad.', true);
+          enviando(b, true);
+          llamar('guardarPedidoProveedor', { proveedor_id: prov, renglones: JSON.stringify(renglones) }).then(function (r) {
+            enviando(b, false);
+            var cuerpo = ventana({ titulo: 'Pedido ' + r.folio, html: '<p class="sub">Pedido guardado. Mándalo al proveedor como prefieras (sin costos ni datos de clientes).</p><pre class="texto-pedido">' + esc(r.texto) + '</pre>' +
+              '<div class="fila botones"><button type="button" class="btn sec" id="ppCopiar">Copiar texto</button><button type="button" class="btn" id="ppListo">Listo</button></div>' });
+            document.getElementById('ppCopiar').onclick = function () {
+              if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(r.texto).then(function () { avisar('Texto copiado.'); }, function () { avisar('No se pudo copiar: selecciónalo a mano.', true); });
+              else avisar('No se pudo copiar: selecciónalo a mano.', true);
+            };
+            document.getElementById('ppListo').onclick = function () { cerrarVentana(false, cargar); };
+            return cuerpo;
+          }).catch(function (e) { enviando(b, false); avisarError(e); });
+        };
+      });
+    }
     cargar();
   }
 

@@ -198,3 +198,21 @@
 .cob-notas li.marcada { border-color: var(--acento); background: #eef7f3; }
 .cob-reparto { margin-top: 8px; font-size: 14px; }
 .logo-vista { max-width: 220px; max-height: 90px; display: block; margin: 8px 0; background: #fff; border: 1px solid var(--borde); padding: 4px; }
+
+  /* v11 */
+  .clic { cursor: pointer; }
+  .cuadra { color: #1f7a4d; }
+  .no-cuadra { color: var(--peligro); font-weight: 600; }
+  .cotejo { font-size: 13px; margin-top: 4px; }
+  .renglon.cuadra { border-color: #b9e0cf; }
+  .renglon.no-cuadra { border-color: #f3b8b2; }
+  .grupo > summary { cursor: pointer; font-weight: 600; padding: 10px 4px; border-bottom: 1px solid #e3e6ea; }
+  .grupo[open] > summary { background: #f5f7f9; }
+  .fijo { background: #f5f7f9; border: 1px solid #e3e6ea; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+  .etq.ok { background: #eef7f3; color: #1f7a4d; }
+  .texto-pedido { white-space: pre-wrap; font-family: inherit; background: #f5f7f9; border-radius: 8px; padding: 10px; font-size: 14px; }
+  .pf-nota { display: flex; gap: 10px; align-items: flex-start; }
+  .pf-nota .pf-casilla { margin-top: 4px; width: 22px; height: 22px; flex: none; }
+  .pf-nota .pf-texto { flex: 1; }
+  .iva-tabla td { padding: 2px 8px 2px 0; font-size: 14px; }
+  .mas-barato { color: #1f7a4d; font-weight: 600; }
