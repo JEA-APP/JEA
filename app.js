@@ -29,7 +29,7 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '8';
+  var VERSION_APP = '9';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -4526,6 +4526,13 @@
       var d = document.getElementById('ntDesde').value, h = document.getElementById('ntHasta').value;
       return llamar('listarVentas', { desde: d, hasta: h }).then(function (r) { if (!vigente(gen)) return; datos = r; pintar(); }).catch(function (e) {
         if (!vigente(gen)) return;
+        // Sin señal y sin lista guardada: al menos se ven las notas que esperan enviarse.
+        if (e && e.local && enCola('registrarVenta').length) {
+          datos = { ventas: [], total: 0 };
+          pintar();
+          document.getElementById('ntResumen').textContent += ' · Sin señal: solo se ven las guardadas en el teléfono.';
+          return;
+        }
         document.getElementById('ntLista').innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>';
       });
     }
@@ -4914,6 +4921,17 @@
     enviarPendientes().then(function () { return cargarExistencias(true); }).then(function () { if (estado.repintar) estado.repintar(); }).catch(function () {});
   });
   window.addEventListener('offline', function () { marcarSenal(true); });
+  // Con "señal" en el teléfono pero sin internet de verdad (señal débil en ruta) nunca llega el
+  // evento "online": lo pendiente se reintenta al volver a la app y al tocar la pantalla
+  // (como mucho una vez cada 10 segundos). Sin relojes: no gasta batería con el teléfono guardado.
+  var ultimoReintento = 0;
+  function reintentarPendientes() {
+    if (!estado.listo || !estado.token || document.hidden || Date.now() - ultimoReintento < 10000 || !pendientes().length) return;
+    ultimoReintento = Date.now();
+    enviarPendientes();
+  }
+  document.addEventListener('visibilitychange', reintentarPendientes);
+  document.addEventListener('pointerdown', reintentarPendientes, true);
 
 
   // ---------- versión de la app y del servidor (v6) ----------
