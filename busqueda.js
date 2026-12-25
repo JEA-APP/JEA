@@ -4,6 +4,8 @@
  * - Tolera errores de escritura: "jeringa" encuentra "Jeringa" aunque escribas "jerinja".
  * - Cada palabra que escribes debe aparecer (o parecerse); el orden no importa.
  * - Primero lo que más se parece.
+ * - v13: también por cómo suena (b/v, s/c/z, ll/y, h, k/qu, g/j): "llañez" encuentra "Yáñez"; y con palabras
+ *   juntas o separadas: "sanjose" encuentra "San José". Lo escrito igual siempre sale antes que lo parecido.
  * - Un código de barras (solo números, 8 o más) busca exacto: nada de "parecidos".
  * Es puro (no toca la pantalla), para probarlo aparte.
  */
@@ -14,6 +16,16 @@
     return String(s === null || s === undefined ? '' : s)
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  /** Cómo suena una palabra en español (ya normalizada). Los números se quedan igual. */
+  function sonido(w) {
+    return String(w || '')
+      .replace(/ph/g, 'f').replace(/ch/g, '1c').replace(/ll/g, 'y').replace(/h/g, '')
+      .replace(/gu(?=[ei])/g, '2g').replace(/g(?=[ei])/g, 'j').replace(/2g/g, 'g')
+      .replace(/qu(?=[ei])/g, 'k').replace(/1c/g, '3').replace(/c(?=[ei])/g, 's').replace(/[cq]/g, 'k').replace(/3/g, 'ch')
+      .replace(/[zx]/g, 's').replace(/v/g, 'b').replace(/w/g, 'u').replace(/y(?![aeiou])/g, 'i')
+      .replace(/([a-z])\1+/g, '$1');
   }
 
   /** Distancia de edición con intercambio de letras vecinas (Damerau), cortando en `tope`. */
@@ -42,7 +54,7 @@
   function tolerancia(n) { return n >= 8 ? 2 : (n >= 4 ? 1 : 0); }
 
   /** Qué tanto se parece una palabra escrita a las palabras del producto (0 = nada). */
-  function puntosPalabra(q, palabras, texto) {
+  function puntosPalabra(q, palabras, texto, sonidos) {
     var mejor = 0;
     // Con números no hay "parecidos": 10 ml no es 15 ml.
     var tope = /[0-9]/.test(q) ? 0 : tolerancia(q.length);
@@ -59,6 +71,16 @@
       }
     }
     if (!mejor && q.length >= 3 && texto.indexOf(q) >= 0) mejor = 1.8; // dentro de "10x10", "500ml", etc.
+    // v13: cómo suena (con números no: 10 ml no es 15 ml).
+    if (mejor < 1.7 && sonidos && q.length >= 3 && !/[0-9]/.test(q)) {
+      var qs = sonido(q), ts = tolerancia(qs.length);
+      for (i = 0; i < sonidos.length && qs.length >= 2; i++) {
+        var s = sonidos[i];
+        if (s === qs) { mejor = 1.7; break; }
+        if (qs.length >= 3 && s.indexOf(qs) === 0) mejor = Math.max(mejor, 1.6);
+        else if (ts && mejor < 1 && Math.min(distancia(qs, s, ts), s.length > qs.length ? distancia(qs, s.slice(0, qs.length), ts) : ts + 1) <= ts) mejor = 0.9;
+      }
+    }
     return mejor;
   }
 
@@ -82,7 +104,8 @@
       var c = campos(item) || {};
       var texto = normalizar(c.texto);
       var nombre = normalizar(c.nombre || c.texto);
-      return { item: item, pos: pos, texto: texto, nombre: nombre, palabras: texto.split(' ').filter(Boolean),
+      var palabras = texto.split(' ').filter(Boolean);
+      return { item: item, pos: pos, texto: texto, nombre: nombre, palabras: palabras, sonidos: palabras.map(sonido), junto: palabras.map(sonido).join(''),
         // v7: codigo puede ser una lista (código de pieza, de caja y los anteriores).
         codigos: [].concat(c.codigo || []).reduce(function (a, x) { return a.concat(variantesCodigo(x)); }, []), clave: normalizar(c.clave).replace(/ /g, '') };
     });
@@ -106,16 +129,21 @@
     if (!nq) return [];
     var tokens = nq.split(' ');
     var junto = nq.replace(/ /g, '');
+    var juntoSuena = tokens.map(sonido).join('');
     var res = [];
     ind.forEach(function (x) {
       var total = 0;
       if (x.clave && x.clave === junto) total += 10;          // la clave exacta, primero
       else if (x.clave && junto.length >= 3 && x.clave.indexOf(junto) === 0) total += 4;
+      var todas = true, suma = 0;
       for (var i = 0; i < tokens.length; i++) {
-        var p = puntosPalabra(tokens[i], x.palabras, x.texto);
-        if (!p && !(total >= 4)) return;                     // cada palabra escrita debe aparecer
-        total += p;
+        var p = puntosPalabra(tokens[i], x.palabras, x.texto, x.sonidos);
+        if (!p && !(total >= 4)) { todas = false; break; }   // cada palabra escrita debe aparecer
+        suma += p;
       }
+      // v13: "sanjose" y "san jose" (o "para cetamol") son lo mismo.
+      if (!todas) { if (junto.length >= 5 && !/[0-9]/.test(junto) && x.junto.indexOf(juntoSuena) >= 0) suma = 1.5 * tokens.length; else return; }
+      total += suma;
       if (x.nombre.indexOf(nq) === 0) total += 2;            // el nombre empieza igual
       else if (x.nombre.indexOf(nq) > 0) total += 1;
       res.push({ x: x, p: total });
@@ -124,7 +152,7 @@
     return res.map(function (r) { return r.x.item; });
   }
 
-  var api = { normalizar: normalizar, distancia: distancia, indice: indice, buscar: buscar, esCodigo: esCodigo, variantesCodigo: variantesCodigo };
+  var api = { normalizar: normalizar, distancia: distancia, indice: indice, buscar: buscar, sonido: sonido, esCodigo: esCodigo, variantesCodigo: variantesCodigo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.JEABusqueda = api;
 })(this);

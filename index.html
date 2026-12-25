@@ -17,10 +17,14 @@
 <body>
   <header class="barra">
     <strong>JEA</strong>
-    <span id="quien" class="quien"></span>
+    <span class="barra-der"><span id="quien" class="quien"></span>
+      <button type="button" id="engrane" class="engrane oculto" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54a7.4 7.4 0 0 0-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58a7.6 7.6 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg></button></span>
   </header>
   <div id="actualiza" class="actualiza oculto" role="status"></div>
   <div id="senal" class="senal oculto" role="status">Sin señal: ves lo último guardado en el teléfono. Ventas, cobros, movimientos y conteos se envían solos al volver la señal.</div>
+
+  <!-- v13: lo que espera a quien autoriza o confirma pagos (precios y transferencias). -->
+  <button type="button" id="franjaAvisos" class="franja-avisos oculto"></button>
 
   <!-- v10: barra de abajo con 4 botones y "Más" (se arma según el perfil). -->
   <nav id="menu" class="menu barra-abajo oculto" aria-label="Secciones"></nav>

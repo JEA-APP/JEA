@@ -6,8 +6,9 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v13';
-var VERSION_APP = '12';
+var VERSION = 'jea-v14';
+var VERSION_APP = '13';
+var ESPERA_RED = 2500;
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 /** Avisa a las pantallas abiertas que se está instalando una versión nueva. */
@@ -42,11 +43,20 @@ self.addEventListener('fetch', function (ev) {
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (!esArchivoPropio(url)) return;
-  // Primero la red (para tomar cambios); sin señal, lo guardado.
-  ev.respondWith(fetch(req).then(function (resp) {
-    if (resp.ok && resp.type === 'basic') { var copia = resp.clone(); caches.open(VERSION).then(function (c) { c.put(url.pathname, copia); }); }
+  // Primero la red (para tomar cambios); sin señal, lo guardado. v13: con señal lenta no se espera más de
+  // 2.5 segundos: se abre lo guardado y lo que llegue de la red queda listo para la próxima vez.
+  var deRed = fetch(req).then(function (resp) {
+    if (resp.ok && resp.type === 'basic') { var copia = resp.clone(); caches.open(VERSION).then(function (c) { c.put(url.pathname, copia); }).catch(function () {}); }
     return resp;
-  }).catch(function () {
-    return caches.match(url.pathname).then(function (r) { return r || caches.match('index.html'); });
+  });
+  function guardado() { return caches.open(VERSION).then(function (c) { return c.match(url.pathname); }); }
+  ev.waitUntil(deRed.catch(function () {}));
+  ev.respondWith(new Promise(function (ok, mal) {
+    var listo = false;
+    function dar(r) { if (!listo && r) { listo = true; ok(r); } }
+    setTimeout(function () { if (!listo) guardado().then(dar, function () {}); }, ESPERA_RED);
+    deRed.then(dar, function (e) {
+      guardado().then(function (r) { return r || caches.match('index.html'); }).then(function (r) { if (r) dar(r); else mal(e); }, mal);
+    });
   }));
 });
