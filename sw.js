@@ -6,7 +6,7 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v14';
+var VERSION = 'jea-v15';
 var VERSION_APP = '13';
 var ESPERA_RED = 2500;
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];

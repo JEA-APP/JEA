@@ -125,6 +125,8 @@
   function quienVe() { return (estado.usuario ? estado.usuario.id : '') + '@' + textoVerComo(); }
 
   /** como: perfil de "Ver como" con el que se hizo (lo pendiente sin señal se envía con el perfil con que se capturó). */
+  // v13: cuándo se mandó (o contestó) lo último que cambia lo que deben los clientes.
+  var saldosMovidos = 0;
   function llamar(accion, datos, como) {
     datos = datos || {};
     var perfil = typeof como === 'string' ? como : textoVerComo();
@@ -132,6 +134,8 @@
     if (!estado.api) return Promise.reject(Object.assign(new Error('Falta configurar el servidor.'), { local: true }));
     var control = typeof AbortController === 'function' ? new AbortController() : null;
     var reloj = control ? setTimeout(function () { control.abort(); }, ESPERA_MS) : null;
+    var mueveSaldo = /^(registrarVenta|registrarAbono|pagarPedido|cancelar|resolver|confirmar)/.test(accion);
+    if (mueveSaldo) saldosMovidos = Date.now();
     return fetch(estado.api, {
       method: 'POST',
       // text/plain evita la consulta previa de CORS, que Apps Script no contesta.
@@ -148,6 +152,7 @@
     }).then(function (r) {
       if (reloj) clearTimeout(reloj);
       marcarSenal(false);
+      if (mueveSaldo) saldosMovidos = Date.now();
       // v13: llegó tarde, ya con otro usuario o perfil: no se guarda ni se muestra.
       if (LECTURAS[accion] && antes !== quienVe()) throw cambioDePerfil();
       if (r && r.ok) {
@@ -3319,7 +3324,11 @@
       var prod = productoPorId(datos.producto_id);
       var resumen = (prod ? prod.nombre : 'Producto') + ': de ' + nombreUbicacion(datos.origen_id) + ' a ' + nombreUbicacion(datos.destino_id);
       guardarOEncolar('traspasar', datos, resumen).then(function (x) {
-        if (!vigente(gen)) return;
+        if (!vigente(gen)) { // ya cambió de pantalla: de todos modos se avisa y se actualizan las existencias
+          avisar(x.pendiente ? 'Sin señal: se guardó en el teléfono y se envía solo al volver la señal.' : 'Movimiento guardado: ' + resumen + '.');
+          if (!x.pendiente) cargarExistencias(true).catch(function () {});
+          return;
+        }
         enviando(b, false);
         limpiarCantidades(f);
         if (x.pendiente) {
@@ -3467,10 +3476,11 @@
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
       var resumen = (prod ? prod.nombre : 'Producto') + (datos.lote ? ', lote ' + datos.lote : '') + ' en ' + nombreUbicacion(datos.ubicacion_id);
       guardarOEncolar('registrarConteo', datos, resumen).then(function (x) {
-        if (!vigente(gen)) return;
-        enviando(b, false);
+        // El aviso y las existencias van aunque ya se haya cambiado de pantalla.
         if (x.pendiente) avisar('Sin señal: el conteo se guardó en el teléfono y se envía solo al volver la señal.');
         else { avisar(x.r.sin_cambios ? 'Sin cambios: ya coincidía.' : 'Conteo guardado.'); cargarExistencias(true).catch(function () {}); }
+        if (!vigente(gen)) return;
+        enviando(b, false);
         ['lote', 'caducidad', 'nota'].forEach(function (n) { f.querySelector('[name=' + n + ']').value = ''; });
         limpiarCantidades(f);
         alElegir();
@@ -4258,7 +4268,7 @@
       } else if (tipo === 'solicitudes') {
         cuerpo = '<strong>' + esc({ CANCELAR: 'Cancelar', DEVOLVER: 'Devolución', FACTURA: 'Quiere factura' }[x.tipo] || x.tipo) + ' · nota ' + esc(x.folio) + '</strong> <span class="sub">' + esc(dinero(x.total)) + '</span>' +
           '<div class="sub">' + esc(x.cliente || 'Mostrador') + ' · pidió ' + esc(x.solicita) + ' · ' + esc(fechaHora(x.fecha)) + '</div><div>Motivo: ' + esc(x.motivo) + '</div>' +
-          (x.renglones && x.renglones.length ? '<ul class="sub">' + x.renglones.map(function (r) { return '<li>' + esc(r.piezas) + ' piezas de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '');
+          (x.renglones && x.renglones.length ? '<ul class="sub">' + x.renglones.map(function (r) { return '<li>' + esc(cuantas(r.piezas, 'pieza')) + ' de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '');
         acciones = '<button type="button" class="btn-chico" data-accion="nota" data-i="' + i + '">Ver nota</button>' +
           '<button type="button" class="btn-chico" data-accion="aprobar" data-i="' + i + '">Aprobar</button><button type="button" class="btn-chico" data-accion="rechazar" data-i="' + i + '">Rechazar</button>';
       } else if (tipo === 'cotejo') {
@@ -4311,7 +4321,7 @@
           if (b.dataset.accion === 'merma') return darDeBaja(x);
           if (b.dataset.accion === 'nota') return detalleNota(x.venta_id, gen, function () { if (vigente(gen)) cargar(); });
           // v13
-          var mandar = function (accion, d, texto) { enviando(b, true, '…'); return llamar(accion, d).then(function () { avisar(texto); if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); if (vigente(gen) && e && e.servidor) cargar(); }); };
+          var mandar = function (accion, d, texto) { enviando(b, true, '…'); return llamar(accion, d).then(function () { avisar(texto); quitarFila(li); if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); if (vigente(gen) && e && e.servidor) cargar(); }); };
           if (b.dataset.accion === 'autorizar') return mandar('resolverAutorizacion', { id: x.id, aprobar: true }, 'Autorizado: ' + x.vendedor + ' ya puede cerrar la venta.');
           if (b.dataset.accion === 'noautorizar') return pedirMotivoSolo('No autorizar', 'A ' + x.vendedor + ' le llega tu respuesta.', 'No autorizar', function (m) { return llamar('resolverAutorizacion', { id: x.id, aprobar: false, nota: m }).then(function () { avisar('Respuesta enviada.'); if (vigente(gen)) cargar(); }); });
           if (b.dataset.accion === 'captura') return verCaptura(x.id);
@@ -4324,7 +4334,7 @@
           if (b.dataset.accion === 'aprobar' || b.dataset.accion === 'rechazar') {
             if (b.dataset.accion === 'aprobar') return aprobarSolicitud(x, b, otraVez);
             enviando(b, true, '…');
-            return llamar('resolverSolicitud', { id: x.id, aprobar: false }).then(function () { avisar('Rechazada.'); otraVez(); }).catch(function (e) { enviando(b, false); avisarError(e); });
+            return llamar('resolverSolicitud', { id: x.id, aprobar: false }).then(function () { avisar('Rechazada.'); quitarFila(li); otraVez(); }).catch(function (e) { enviando(b, false); avisarError(e); });
           }
           if (b.dataset.accion === 'entrada') return detalleEntrada(x.entrada_id, otraVez);
           if (b.dataset.accion === 'resolver') return resolverCotejo(x, otraVez);
@@ -4332,7 +4342,7 @@
           if (b.dataset.accion === 'carga') return ventanaCarga(x.carga_id, otraVez);
           if (b.dataset.accion === 'visto') {
             enviando(b, true, '…');
-            return llamar('marcarRevisado', { clave: x.clave }).then(function () { if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); });
+            return llamar('marcarRevisado', { clave: x.clave }).then(function () { quitarFila(li); if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); });
           }
           if (b.dataset.accion === 'costo') {
             enviando(b, true, '…');
@@ -4344,6 +4354,13 @@
           }
         };
       });
+    }
+    /** v13: lo ya resuelto se quita de la vista al momento; la lista completa se vuelve a pedir por detrás. */
+    function quitarFila(li) {
+      var sec = li && li.closest('details.revisar'), n = sec && sec.querySelector('.contador');
+      if (!li || !li.parentNode) return;
+      li.classList.add('oculto');
+      if (n) { var q = Number(n.textContent) - 1; n.textContent = Math.max(0, q); if (q <= 0) sec.classList.add('oculto'); }
     }
     /** v13: botón para resolver varias de una vez (solo lo que se puede sin ver cada una). */
     function enBloque(s) {
@@ -4378,7 +4395,7 @@
 
     /** v13: la transferencia no llegó: la deuda regresa y queda listo el mensaje para el cliente. */
     function noLlego(x) {
-      confirmar('¿No llegó la transferencia?', '<p><strong>' + esc(dinero(x.importe)) + '</strong> de ' + esc(x.cliente) + '.</p><p>El pago deja de contar y el cliente vuelve a deberlo.</p>', 'No llegó', function (b) {
+      confirmar('¿No llegó la transferencia?', '<p><strong>' + esc(dinero(x.importe)) + '</strong> de ' + esc(x.cliente) + '.</p><p>' + (x.cliente_id ? 'El pago deja de contar y el cliente vuelve a deberlo.' : 'El pago deja de contar. La nota se vendió a mostrador, sin cliente: no hay cuenta a la cual cargarla. Pregúntale a ' + esc(x.vendedor || 'quien la vendió') + ' quién compró.') + '</p>', 'No llegó', function (b) {
         enviando(b, true);
         llamar('confirmarTransferencia', { id: x.id, llego: false }).then(function () {
           if (vigente(gen)) cargar();
@@ -4386,7 +4403,7 @@
           cerrarVentana(false, function () {
             var emp = datosEmpresa().nombre;
             var texto = 'Hola, ' + (emp ? 'le escribimos de ' + emp + '. ' : '') + 'La transferencia de ' + dinero(x.importe) + ' del ' + fechaDMA(x.fecha) + (x.rastreo ? ' (clave de rastreo ' + x.rastreo + ')' : '') + (x.folio ? ' de la nota ' + x.folio : '') + ' no aparece en nuestro banco. ¿Nos ayuda a revisarla con el suyo, por favor?';
-            var cuerpo = ventana({ titulo: 'Avisar al cliente', html: '<p>La deuda ya regresó a su cuenta. Este mensaje está listo:</p><div class="nota-caja">' + esc(texto) + '</div>' +
+            var cuerpo = ventana({ titulo: 'Avisar al cliente', html: '<p>' + (x.cliente_id ? 'La deuda ya regresó a su cuenta.' : 'La nota quedó marcada como no pagada, pero no tiene cliente. Pregúntale a ' + esc(x.vendedor || 'quien la vendió') + ' quién compró.') + ' Este mensaje está listo:</p><div class="nota-caja">' + esc(texto) + '</div>' +
               (x.telefono ? '<button type="button" class="btn btn-wa" id="nlWa">Enviar por WhatsApp</button>' : '<button type="button" class="btn btn-wa" id="nlWa">Escoger en WhatsApp</button>') + '<button type="button" class="btn sec" id="nlCopiar">Copiar mensaje</button>' });
             cuerpo.querySelector('#nlWa').onclick = function () { abrirWhatsApp(x.telefono, texto); };
             cuerpo.querySelector('#nlCopiar').onclick = function () { copiarTexto(texto); };
@@ -5099,7 +5116,16 @@
     if (dvPedido && dvPedido.de === quienVe() && Date.now() - dvPedido.t < 5000 && !estado.dv) return dvPedido.p;
     var este = { de: quienVe(), t: Date.now() };
     este.p = llamar('datosVentas').then(function (d) {
+      var viejos = {};
+      ((estado.dv && estado.dv.clientes) || []).forEach(function (c) { viejos[c.id] = c; });
       estado.dv = d || {};
+      // Los saldos vienen recién hechos del servidor, salvo que mientras tanto se haya vendido o cobrado algo.
+      var fresco = este.t > saldosMovidos && !pendientes().length && este.de === quienVe();
+      (estado.dv.clientes || []).forEach(function (c) {
+        var v = viejos[c.id];
+        if (v && v.saldo_ms > este.t && c.saldo !== undefined) Object.assign(c, { saldo: v.saldo, vencido: v.vencido, saldo_ms: v.saldo_ms, saldo_propio: v.saldo_propio, saldo_t: v.saldo_t });
+        else if (fresco && c.saldo !== undefined) { c.saldo_ms = este.t; c.saldo_t = fechaLocal(este.t).slice(11, 16); }
+      });
       if (estado.dv.minimos) estado.minimos = estado.dv.minimos;
       return estado.dv;
     });
@@ -5149,12 +5175,12 @@
   function refrescarSaldo(id, alLlegar) {
     var cl = clientePorId(id);
     if (!cl || cl.saldo === undefined || !puedeP('cuentas', 'VER')) return;
-    if (cl.saldo_ms && Date.now() - cl.saldo_ms < 20000) return;
+    if (cl.saldo_ms && cl.saldo_propio && Date.now() - cl.saldo_propio < 20000) return;
     cl.pidiendo = true;
     llamar('saldoCliente', { cliente_id: id }).then(function (r) {
       var x = clientePorId(id);
       if (!x) return;
-      Object.assign(x, r, { pidiendo: false, saldo_ms: Date.now(), saldo_t: fechaLocal(Date.now()).slice(11, 16) });
+      Object.assign(x, r, { pidiendo: false, saldo_ms: Date.now(), saldo_propio: Date.now(), saldo_t: fechaLocal(Date.now()).slice(11, 16) });
       alLlegar();
     }, function () { var x = clientePorId(id); if (x) x.pidiendo = false; alLlegar(); });
   }
@@ -5570,6 +5596,8 @@
 
   function empresa() { return (estado.avisoPriv && estado.avisoPriv.responsable) || 'JEA'; }
 
+  /** "1 pieza", "3 piezas". */
+  function cuantas(n, que) { return n + ' ' + que + (Number(n) === 1 ? '' : 's'); }
   function unidadTxt(u, n) { return u === 'CAJA' ? (n === 1 ? 'caja' : 'cajas') : (n === 1 ? 'pieza' : 'piezas'); }
 
   /** Nota en texto (para el mensaje de WhatsApp). */
@@ -6858,7 +6886,8 @@
    */
   function repartirPagoLocal(importe, pend, elegidas) {
     var resto = redondo(importe), r = [];
-    pend.filter(function (n) { return elegidas.indexOf(n.venta_id) >= 0; }).forEach(function (n) {
+    // Sin elegir ninguna, el pago se va a la más vieja que debe.
+    pend.filter(function (n) { return !elegidas.length || elegidas.indexOf(n.venta_id) >= 0; }).forEach(function (n) {
       if (resto <= 0.005) return;
       var t = redondo(Math.min(n.pendiente, resto));
       resto = redondo(resto - t);
@@ -6980,7 +7009,7 @@
       var datos = { cliente_id: c.id, importe: monto, forma_pago: forma, nota: d.nota || '' };
       if (elegidas.length) datos.ventas = elegidas.join(',');
       if (forma === 'TRANSFERENCIA' && comp.rastreo) datos.rastreo = comp.rastreo;
-      var repartoLocal = pend && elegidas.length ? repartirPagoLocal(monto, pend, elegidas) : null;
+      var repartoLocal = pend ? repartirPagoLocal(monto, pend, elegidas) : null;
       guardarOEncolar('registrarAbono', datos, 'Abono de ' + dinero(monto), 'envio_id').then(function (x) {
         if (x.r) { c.saldo = x.r.saldo; c.vencido = x.r.vencido; }
         var partes = x.r && Array.isArray(x.r.aplicado) && x.r.aplicado.some(function (a) { return a.folio && !/^AB-/.test(a.folio); }) ? x.r.aplicado : repartoLocal;
@@ -7187,7 +7216,7 @@
         '<p><strong>' + esc(v.cliente || 'Mostrador') + '</strong>' + (v.rfc ? ' · RFC ' + esc(v.rfc) : '') + '</p>' + (v.clase === 'F' && !v.rfc ? '<p class="sub">Sin RFC, se factura a público en general.</p>' : '') +
         (v.estado === 'CANCELADA' ? '<div class="conflicto">Venta cancelada.</div>' : '') +
         (v.alertas && v.alertas.length ? '<div class="nota-caja"><strong>Por revisar:</strong><ul>' + v.alertas.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul></div>' : '') +
-        (tr ? '<div class="' + (tr.estado === 'NO_LLEGO' ? 'conflicto' : (tr.estado === 'CONFIRMADA' ? 'nota-caja bien' : 'nota-caja')) + '">' + esc({ POR_CONFIRMAR: 'Transferencia por confirmar en el banco.', CONFIRMADA: 'Transferencia confirmada.', NO_LLEGO: 'La transferencia no llegó: la nota se debe.' }[tr.estado] || '') +
+        (tr ? '<div class="' + (tr.estado === 'NO_LLEGO' ? 'conflicto' : (tr.estado === 'CONFIRMADA' ? 'nota-caja bien' : 'nota-caja')) + '">' + esc({ POR_CONFIRMAR: 'Transferencia por confirmar en el banco.', CONFIRMADA: 'Transferencia confirmada.', NO_LLEGO: v.cliente_id || v.cliente_datos ? 'La transferencia no llegó: la nota se debe.' : 'La transferencia no llegó y la nota es de mostrador: no está cargada a ningún cliente.' }[tr.estado] || '') +
           (tr.captura ? ' <button type="button" class="enlace" id="dnCaptura">Ver captura</button>' : (tr.estado === 'POR_CONFIRMAR' && puedeP('cobrar', 'EDITAR') && !v.parcial ? ' <label class="enlace" for="dnSubir">Agregar captura</label><input type="file" accept="image/*" id="dnSubir" class="oculto">' : '')) + '</div>' : '') +
         '<ul class="lista">' + (v.sin_renglones ? '<li class="sub">Cargando productos…</li>' : '') + v.renglones.map(function (x) {
           return '<li class="mov"><div class="mov-cab"><strong>' + esc(x.nombre) + '</strong><span>' + esc(dinero(x.importe)) + '</span></div>' +
@@ -7294,7 +7323,7 @@
     }
     if (s.tipo !== 'DEVOLVER') return mandar('', boton);
     var cuerpo = ventana({ titulo: 'Aprobar devolución ' + (s.folio || ''), html: '<p>¿Qué pasa con la mercancía que regresa?</p>' +
-      (s.renglones && s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(r.piezas) + ' piezas de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
+      (s.renglones && s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(cuantas(r.piezas, 'pieza')) + ' de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
       '<div class="sub">Motivo: ' + esc(s.motivo) + '</div>' +
       '<button type="button" class="btn" id="apVenta">Regresa a la venta</button><p class="sub">Está en buen estado: vuelve a su lote y se puede vender.</p>' +
       '<button type="button" class="btn peligro" id="apMerma">Es merma</button><p class="sub">Dañada o abierta: se da de baja y no se vuelve a vender.</p>' +
@@ -7492,7 +7521,7 @@
         document.getElementById('soLista').innerHTML = (pend.length ? '' : '<li>No hay solicitudes pendientes.</li>') + pend.concat(otras).map(function (s) {
           return '<li><div class="mov-cab"><strong>' + esc(SOLICITUD_TXT[s.tipo] || s.tipo) + ' · ' + esc(s.folio) + '</strong><span>' + esc(dinero(s.total)) + '</span></div>' +
             '<div class="sub">' + esc(s.cliente || 'Mostrador') + ' · pidió ' + esc(s.solicita) + ' · ' + esc(fechaHora(s.fecha)) + '</div><div>Motivo: ' + esc(s.motivo) + '</div>' +
-            (s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(r.piezas) + ' piezas de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
+            (s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(cuantas(r.piezas, 'pieza')) + ' de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
             (s.estado === 'PENDIENTE' ? (puedeP('aprobar', 'EDITAR') ? '<div class="acciones"><button type="button" class="btn-chico" data-fresco="1" data-aprobar="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-fresco="1" data-rechazar="' + esc(s.id) + '">Rechazar</button></div>' : '<div class="sub">Pendiente: la revisa el administrador.</div>')
               : '<div class="sub">' + esc(s.estado === 'APROBADA' ? 'Aprobada' : 'Rechazada') + (s.nota ? ': ' + esc(s.nota) : '') + '</div>') + '</li>';
         }).join('');
@@ -7660,7 +7689,7 @@
         '<h3>Compras facturadas</h3><p>' + r.compras.entradas + ' entradas' + (r.compras.total !== null ? ' · ' + esc(dinero(r.compras.total)) : '') + '</p>' +
         '<h3>Ventas facturadas</h3><p>' + r.facturadas.ventas + ' notas · ' + esc(dinero(r.facturadas.total)) + (r.facturadas.por_facturar ? ' · ' + r.facturadas.por_facturar + ' aún por facturar' : '') +
           (r.facturadas.sin_rfc ? '<br><span class="sub">' + r.facturadas.sin_rfc + ' sin RFC (público en general): ' + esc(dinero(r.facturadas.total_sin_rfc)) + '</span>' : '') + (r.facturadas.devuelto ? '<br><span class="sub">Ya se restaron ' + esc(dinero(r.facturadas.devuelto)) + ' de devoluciones.</span>' : '') + '</p>' +
-        '<h3>Salió de lo facturado sin factura</h3><p>' + r.sin_factura_de_facturado.piezas + ' piezas en ' + r.sin_factura_de_facturado.ventas + ' notas</p>' +
+        '<h3>Salió de lo facturado sin factura</h3><p>' + cuantas(r.sin_factura_de_facturado.piezas, 'pieza') + ' en ' + cuantas(r.sin_factura_de_facturado.ventas, 'nota') + '</p>' +
         '<div class="resumen"><strong>Propuesta: facturar a público en general ' + esc(dinero(r.propuesta_publico_general)) + '</strong></div>' +
         (r.sin_aclarar ? '<div class="nota-caja">' + (r.sin_aclarar === 1 ? 'Falta aclarar 1 venta' : 'Faltan aclarar ' + r.sin_aclarar + ' ventas') + ' con piezas que el vendedor traía y el sistema no tenía (en Revisar). Conviene aclararlo antes de cerrar.</div>' : '') +
         (r.revisado ? '<p class="sub">Revisado' + (r.revisado_por && r.revisado_por.nombre ? ' por ' + esc(r.revisado_por.nombre) + ' el ' + esc(fechaHora(r.revisado_por.fecha)) : '') + '.</p>' + (puedeP('facturar', 'EDITAR') ? '<button type="button" class="btn-chico" data-fresco="1" id="msDeshacer">Quitar la marca de revisado</button>' : '') :

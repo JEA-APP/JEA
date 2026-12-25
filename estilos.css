@@ -291,7 +291,8 @@
 .franja-avisos.urgente { background: #ffc94d; border-bottom: 2px solid #b54708; }
 .lapiz { border: 0; background: #e6f3ee; color: var(--acento); border-radius: 8px; width: 40px; height: 40px; flex: none; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .lapiz:active { background: #cfe8de; }
-.lista li > .lapiz { float: right; margin: -4px -4px 4px 8px; }
+.lista li > .lapiz { float: right; margin: -8px -4px -6px 8px; }
+.lista li:has(> .lapiz)::after { content: ""; display: block; clear: both; }
 .lapiz-der { float: right; margin: 0 0 4px 8px; }
 .titulo-lapiz { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .titulo-lapiz h2 { margin: 4px 0; }
@@ -338,7 +339,7 @@ html.con-encima { overflow: hidden; }
 /* Productos en computadora: los encabezados se parten en dos renglones para que quepan todas las columnas en 1440 px. */
 @media (min-width: 1000px) {
   table.tabla-datos th { white-space: normal; vertical-align: bottom; line-height: 1.25; }
-  table.tabla-datos th.ub { max-width: 92px; overflow: visible; }
+  table.tabla-datos th.ub, table.tabla-datos th.num.ub { max-width: 92px; overflow: visible; white-space: normal; }
   table.tabla-datos .btn-chico { padding: 6px 8px; }
 }
 @media (min-width: 1000px) and (max-width: 1600px) {
