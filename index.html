@@ -23,6 +23,9 @@
   <div id="actualiza" class="actualiza oculto" role="status"></div>
   <div id="senal" class="senal oculto" role="status">Sin señal: ves lo último guardado en el teléfono. Ventas, cobros, movimientos y conteos se envían solos al volver la señal.</div>
 
+  <!-- v14: vista sencilla del vendedor: regresar y volver al inicio, siempre en el mismo lugar. -->
+  <nav id="facilNav" class="facil-nav oculto" aria-label="Regresar"><button type="button" id="facilAtras">‹ Atrás</button><button type="button" id="facilInicio">Inicio</button></nav>
+
   <!-- v13: lo que espera a quien autoriza o confirma pagos (precios y transferencias). -->
   <button type="button" id="franjaAvisos" class="franja-avisos oculto"></button>
 
@@ -61,6 +64,7 @@
 
   <script src="config.js"></script>
   <script src="busqueda.js"></script>
+  <script src="compartido.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

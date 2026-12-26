@@ -96,7 +96,7 @@
   .estado-datos { margin: -6px 0 10px; min-height: 1em; }
   /* "Por resurtir": apartado propio en naranja, que no se confunda con la lista de Existencias. */
   .resurtir-sec { border: 2px solid #e8892b; border-radius: 12px; background: #fff4e5; margin-bottom: 14px; overflow: hidden; }
-  .resurtir { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 12px 14px; border: 0; background: #e8892b; color: #fff; font-size: 16px; font-weight: bold; }
+  .resurtir { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 12px 14px; border: 0; background: #b5570b; color: #fff; font-size: 16px; font-weight: bold; }
   .resurtir .contador { background: #fff; color: #b5570b; border-radius: 999px; min-width: 28px; padding: 2px 10px; text-align: center; font-size: 15px; }
   .resurtir .flecha { font-weight: normal; font-size: 14px; }
   .resurtir-sec .lista { margin: 0; padding: 8px; }
@@ -321,6 +321,7 @@ html.con-encima { overflow: hidden; }
 /* 30: fechas día/mes/año */
 .fecha-campo { display: flex; gap: 6px; }
 .fecha-campo input, .fecha-campo select { flex: 1; min-width: 0; }
+.fecha-campo .fecha-txt { padding-left: 8px; padding-right: 4px; }
 .fecha-cal { border: 1px solid var(--borde); background: #fff; border-radius: 8px; width: 44px; flex: none; color: var(--acento); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .calendario { border: 1px solid var(--borde); border-radius: 10px; background: var(--panel); padding: 8px; margin-top: 6px; max-width: 340px; }
 .cal-cab { display: flex; gap: 6px; align-items: center; }
@@ -345,4 +346,154 @@ html.con-encima { overflow: hidden; }
 @media (min-width: 1000px) and (max-width: 1600px) {
   body.con-menu .vista[data-p="productos"] { padding-left: 18px; padding-right: 18px; }
   table.tabla-datos th, table.tabla-datos td { padding-left: 7px; padding-right: 7px; }
+}
+
+/* ---------- versión 14 ---------- */
+.etq.controlado { background: #ffd98a; color: #4a3000; border: 1px solid #e0a326; font-weight: bold; }
+a.btn { display: block; padding: 12px 16px; border-radius: 8px; background: var(--acento); color: #fff; font-size: 16px; margin-top: 14px; text-align: center; text-decoration: none; }
+.contador { display: inline-block; background: #b54708; color: #fff; border-radius: 999px; min-width: 24px; padding: 1px 8px; text-align: center; font-size: 13px; }
+
+/* Botón grande (vista sencilla y Mi camioneta) */
+.btn-g { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 68px; margin: 0 0 12px; padding: 12px 16px; border: 2px solid #b9cfc5; border-radius: 14px; background: #fff; color: #14231c;
+  font: inherit; font-size: 20px; font-weight: bold; text-align: left; cursor: pointer; }
+.btn-g .ico { font-size: 28px; line-height: 1; flex: none; }
+.btn-g .g-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.btn-g .g-ayuda { display: block; margin-top: 2px; font-size: 16px; font-weight: normal; color: #44524b; }
+.btn-g.verde { background: #0b6e4f; border-color: #085039; color: #fff; }
+.btn-g.verde .g-ayuda { color: #e6f3ed; }
+.btn-g.urge { border-color: #c2571a; background: #fff2e0; }
+.btn-g.chico { min-height: 52px; padding: 8px 12px; font-size: 17px; justify-content: center; text-align: center; margin-bottom: 8px; }
+.btn-g:disabled { background: #eef0f2; border-color: #d3d8dd; color: #5d6670; cursor: default; }
+.btn-g:focus-visible, .atajo:focus-visible { outline: 4px solid #f5a524; outline-offset: 2px; }
+.f-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.f-tres { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.f-dos .btn-g, .f-tres .btn-g { margin-bottom: 0; justify-content: center; text-align: center; }
+
+/* Vista sencilla del vendedor: letra grande, contraste alto y un solo paso a la vez */
+.facil-nav { display: flex; gap: 10px; padding: 10px 14px; background: #e6f3ed; border-bottom: 1px solid #b9cfc5; }
+.facil-nav button { flex: 1; min-height: 56px; border: 2px solid #0b6e4f; border-radius: 12px; background: #fff; color: #085039; font: inherit; font-size: 19px; font-weight: bold; }
+.facil-nav button:focus-visible { outline: 4px solid #f5a524; }
+body.facil { font-size: 20px; color: #14231c; }
+body.facil .menu, body.facil .ve-secciones, body.facil .volver-chico { display: none; }
+body.facil .vista { padding: 14px; padding-bottom: 32px; }
+body.facil .pie { padding-bottom: 24px; }
+body.facil h2 { font-size: 26px; margin: 8px 0 14px; }
+body.facil h3 { font-size: 21px; }
+body.facil label { font-size: 18px; color: #2c3a33; }
+body.facil input, body.facil select, body.facil textarea { font-size: 20px; padding: 14px 12px; border: 2px solid #8fa79b; border-radius: 12px; }
+body.facil .casilla input { width: 26px; height: 26px; }
+body.facil .buscador > input { padding-right: 60px; }
+body.facil button.btn { font-size: 21px; min-height: 64px; font-weight: bold; border-radius: 14px; }
+body.facil .btn-chico { font-size: 18px; min-height: 48px; padding: 8px 14px; }
+body.facil button.enlace { font-size: 18px; min-height: 44px; }
+body.facil .sub, body.facil .clave-auto { font-size: 17px; color: #44524b; }
+body.facil .mini { font-size: 16px; }
+body.facil .etq { font-size: 16px; white-space: nowrap; }
+body.facil .fecha-campo { gap: 4px; }
+body.facil .fecha-campo .fecha-txt { font-size: 18px; }
+body.facil .fecha-cal { width: 40px; }
+body.facil #rtDia, body.facil .fila > div:has(> .fecha-campo) { flex: 1.25; }
+body.facil .lista li { padding: 14px; }
+body.facil .cant, body.facil .nota-caja, body.facil .resumen, body.facil .conflicto, body.facil table, body.facil .alcanza { font-size: 18px; }
+body.facil .chip, body.facil .tramo { font-size: 18px; min-height: 48px; padding: 10px 16px; }
+body.facil .ventana { padding: 10px; }
+body.facil .ventana-cab h2 { font-size: 23px; }
+body.facil .ventana-x { font-size: 38px; min-width: 48px; min-height: 48px; }
+body.facil .aviso { bottom: 20px; font-size: 19px; }
+.f-hola { margin-bottom: 0; }
+.f-hoy { margin: 4px 0 16px; min-height: 1.2em; }
+.f-inicio .btn-g { min-height: 116px; font-size: 27px; padding: 16px 20px; }
+.f-inicio .btn-g .ico { font-size: 40px; }
+.f-mas { display: block; margin: 8px auto; }
+.f-pasos { display: flex; gap: 6px; list-style: none; margin: 0 0 14px; padding: 0; }
+.f-pasos li { flex: 1; text-align: center; font-size: 14px; padding: 8px 2px; border-radius: 8px; background: #e8ebf0; color: #44524b; }
+.f-pasos li.hecho { background: #cfe8de; color: #085039; }
+.f-pasos li.aqui { background: #0b6e4f; color: #fff; font-weight: bold; }
+.f-lista { margin-top: 14px; }
+.f-dato { margin-top: 4px; font-size: 19px; }
+.f-renglon { background: #fff; border: 2px solid #b9cfc5; border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+.f-renglon.falta { border-color: #c2571a; background: #fff7f0; }
+.f-renglon .f-dos { margin-top: 10px; }
+.f-cant { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+.f-cant button { width: 60px; height: 60px; flex: none; border: 2px solid #0b6e4f; border-radius: 14px; background: #e6f3ed; color: #085039; font-size: 32px; line-height: 1; font-weight: bold; }
+.f-cant input { width: 76px; flex: none; text-align: center; font-weight: bold; }
+.f-cant .f-uni { flex: 1; min-width: 0; font-size: 16px; }
+.f-cant .f-imp { white-space: nowrap; }
+.f-cant.grande { justify-content: center; margin: 18px 0; }
+.f-cant.grande button { width: 72px; height: 72px; }
+.f-cant.grande input { width: 110px; font-size: 28px; }
+.f-total { font-size: 24px; margin: 12px 0; }
+.f-total b { font-size: 30px; }
+.f-seguir { width: 100%; }
+
+/* Cierre de ruta */
+.cuentas { background: #f5f7f9; border: 1px solid var(--borde); border-radius: 10px; padding: 4px 12px; margin: 10px 0; }
+.cuentas .par { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--borde); }
+.cuentas .par:last-child { border-bottom: 0; }
+.cuentas .par b { white-space: nowrap; }
+.cuentas .grande { font-size: 1.2em; font-weight: bold; }
+.debe { font-size: 1.25em; margin: 12px 0 4px; }
+.debe b { font-size: 1.3em; color: #085039; }
+.lista li.gasto.falta { border-color: #e8892b; background: #fff8ef; }
+
+/* Mi día y tablero de Dirección */
+.tablero { display: grid; gap: 12px; }
+#rtGastos .acciones + .lista, #rtGastos .acciones + ul { margin-top: 12px; }
+.tablero > .panel, .tb-col > .panel { margin-bottom: 0; }
+.tablero h3 { margin-top: 0; }
+.tablero h4 { margin: 12px 0 6px; font-size: 15px; }
+.tb-col { display: grid; gap: 12px; align-content: start; }
+.tb-precio { margin: 4px 0; }
+.tb-tabs { margin: 0 0 12px; padding: 0; }
+.cifras { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cifras > div { background: #f5f7f9; border-radius: 10px; padding: 10px; }
+.cifras span { display: block; font-size: 13px; color: var(--suave); }
+.cifras b { font-size: 19px; overflow-wrap: anywhere; }
+.barras { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; }
+.barras .dia7 { position: static; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; padding: 0; background: none; color: var(--suave); font-size: 12px; z-index: auto; }
+.barras .dia7 i { display: block; width: 100%; max-width: 34px; background: var(--acento); border-radius: 4px 4px 0 0; }
+.barras .b-val { font-size: 11px; white-space: nowrap; }
+.atajos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.atajo { display: flex; align-items: center; gap: 10px; padding: 16px 14px; border: 1px solid var(--acento); border-radius: 10px; background: #fff; color: #085039; font: inherit; font-weight: bold; text-align: left; cursor: pointer; }
+@media (max-width: 1023px) {
+  .tablero.direccion [data-sec] { display: none; }
+  .tablero.direccion[data-tab="autorizar"] [data-sec="autorizar"], .tablero.direccion[data-tab="hoy"] [data-sec="hoy"],
+  .tablero.direccion[data-tab="pedir"] [data-sec="pedir"], .tablero.direccion[data-tab="cierre"] [data-sec="cierre"] { display: block; }
+  .tablero.direccion { gap: 0; }
+  .tablero.direccion .tb-col { gap: 0; }
+  .tablero.direccion [data-sec] { margin-bottom: 12px; }
+}
+@media (min-width: 1024px) {
+  .tb-tabs { display: none; }
+  .tablero.direccion, .tablero.mi-dia { grid-template-columns: 3fr 2fr; gap: 16px; align-items: start; }
+  .tablero.mi-dia { grid-template-columns: 1fr 1fr; font-size: 18px; }
+  .tablero.mi-dia .sub { font-size: 15px; }
+  .tablero.mi-dia .ancho { grid-column: 1 / -1; }
+  .tablero.mi-dia .acciones { align-items: stretch; }
+  .tablero.mi-dia .acciones button.btn { margin-top: 0; min-height: 52px; }
+  .tablero .lista { max-height: 460px; overflow-y: auto; }
+  .cifras { grid-template-columns: repeat(4, 1fr); }
+  .im-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 14px; }
+}
+
+/* Archivos: arrastrar, adjuntos */
+#soltar { position: fixed; inset: 12px; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 24px; border: 4px dashed #fff; border-radius: 18px; background: rgba(8, 80, 57, .88); color: #fff; font-size: 26px; font-weight: bold; text-align: center; pointer-events: none; }
+.adjuntos li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; overflow-wrap: anywhere; }
+.adjuntos .ventana-x { margin-left: auto; }
+.pf-grupo { background: #eef7f3 !important; border-color: #b9e0cf !important; margin-top: 14px; }
+
+/* Hoja del cierre: solo existe al imprimir */
+#hojaImprimir { display: none; }
+@media print {
+  body > *:not(#hojaImprimir) { display: none !important; }
+  body, body.con-menu { padding: 0; background: #fff; }
+  #hojaImprimir { display: block; color: #000; font-size: 12pt; }
+  #hojaImprimir h1 { font-size: 18pt; margin: 0 0 4pt; }
+  #hojaImprimir h2 { font-size: 13pt; margin: 14pt 0 4pt; }
+  #hojaImprimir table { font-size: 11pt; margin-bottom: 8pt; }
+  #hojaImprimir tr { break-inside: avoid; }
+  #hojaImprimir td { border-bottom: 1px solid #999; padding: 4pt; }
+  #hojaImprimir td.num { text-align: right; white-space: nowrap; }
+  #hojaImprimir tr.suma td { font-weight: bold; border-top: 2px solid #000; }
+  #hojaImprimir .conteos td { padding: 10pt 4pt; }
 }

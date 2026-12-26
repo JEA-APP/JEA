@@ -6,10 +6,11 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v15';
-var VERSION_APP = '13';
+var VERSION = 'jea-v16';
+var VERSION_APP = '14';
 var ESPERA_RED = 2500;
-var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
+importScripts('compartido.js');
+var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
 
 /** Avisa a las pantallas abiertas que se está instalando una versión nueva. */
 function avisarPantallas() {
@@ -40,8 +41,15 @@ function esArchivoPropio(url) {
 
 self.addEventListener('fetch', function (ev) {
   var req = ev.request;
-  if (req.method !== 'GET') return;
   var url = new URL(req.url);
+  // v14: un archivo compartido desde WhatsApp u otra app (Android): se guarda cifrado un rato y se abre en Entradas.
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname === new URL('./compartir', self.location.href).pathname) {
+    ev.respondWith(req.formData().then(function (f) {
+      return self.JEACompartido.guardar(f.getAll('archivos').filter(function (x) { return x && typeof x === 'object' && x.size; }));
+    }).then(function (n) { return n ? '1' : 'nada'; }, function () { return 'error'; }).then(function (r) { return Response.redirect('./?compartido=' + r, 303); }));
+    return;
+  }
+  if (req.method !== 'GET') return;
   if (!esArchivoPropio(url)) return;
   // Primero la red (para tomar cambios); sin señal, lo guardado. v13: con señal lenta no se espera más de
   // 2.5 segundos: se abre lo guardado y lo que llegue de la red queda listo para la próxima vez.
