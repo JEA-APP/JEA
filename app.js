@@ -10793,14 +10793,16 @@
 
   function vistaTablero() {
     var gen = estado.gen, ultimo = null, moviendo = null, esperaba = false;
-    var acomodo = leerAcomodo(estado.verComo ? '' : estado.miTablero); // en "Ver como" se ve el original y no se guarda nada
+    function elSuyo() { return leerAcomodo(estado.verComo ? '' : estado.miTablero); } // en "Ver como" se ve el original y no se guarda nada
+    function enTexto(l) { return l.map(function (x) { return x.id + (x.g ? '*' : ''); }).join(','); }
+    var acomodo = elSuyo(), base = enTexto(acomodo);
     $vista.innerHTML = '<div id="tbCab"><h2>Hola, ' + esc(nombreCorto()) + '</h2><p class="sub" id="tbResumen"></p></div><div id="tbCuerpo"><p>Cargando…</p></div>';
 
     function guardar() {
       if (estado.verComo) return;
-      var t = acomodo.map(function (x) { return x.id + (x.g ? '*' : ''); }).join(',') || '-';
+      var t = enTexto(acomodo) || '-';
       if (t === ACOMODO_ORIGINAL) t = '';
-      estado.miTablero = t;
+      estado.miTablero = t; base = enTexto(elSuyo());
       var g = leer(claveCache('datosBase', {}));
       if (g && g.data) { g.data.mi_tablero = t; escribir(claveCache('datosBase', {}), g); }
       clearTimeout(tableroPorGuardar);
@@ -11017,6 +11019,9 @@
 
     function cargar() {
       if (!vigente(gen)) return;
+      // Se abrió con permisos o acomodo guardados y el servidor trajo otros (una tarjeta nueva, por ejemplo).
+      var suyo = elSuyo();
+      if (!moviendo && enTexto(suyo) !== base) { base = enTexto(suyo); acomodo = suyo; if (ultimo) pintar(ultimo); }
       var piden = acomodo.map(function (x) { return x.id; }).filter(function (x) { return CON_DATOS_APARTE.indexOf(x) >= 0; }).sort().join(',');
       alInstante('tablero', { tarjetas: piden }, cajaDe('tbCuerpo', gen), pintar, function (e) { if (!vigente(gen)) return; if (ultimo) return avisarError(e); document.getElementById('tbCuerpo').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
     }
