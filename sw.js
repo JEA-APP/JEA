@@ -6,7 +6,7 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v18';
+var VERSION = 'jea-v19';
 var VERSION_APP = '15';
 var ESPERA_RED = 2500;
 importScripts('compartido.js');

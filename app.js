@@ -959,7 +959,11 @@
   }
   function mostrar(st) {
     pintarPantalla(st); verTramoActivo();
+    if (subir) { subir = false; alTope(); setTimeout(alTope, 60); } // otra vez: al regresar al inicio, el navegador repone la altura vieja
   }
+  /** Al abrir otra sección se ve desde arriba; con Atrás se queda donde estabas. */
+  var subir = false;
+  function alTope() { window.scrollTo(0, 0); }
   function pintarPantalla(st) {
     st = normalizarSt(st) || Object.assign({}, stInicio(), { n: 0 });
     // v14: la vista sencilla es solo del teléfono (si se gira o se agranda la pantalla, sigue la normal).
@@ -987,6 +991,7 @@
 
   /** Abre una pantalla hija (historial del lote, un almacén, mover desde un almacén…): Atrás regresa a donde estabas. */
   function abrir(st) {
+    subir = true;
     st.n = nivel() + 1;
     history.pushState(st, '');
     mostrar(st);
@@ -1000,6 +1005,7 @@
   function ir(x) {
     var st = typeof x === 'string' ? stDe(x) : normalizarSt(x);
     var n = nivel();
+    subir = true;
     if (mismoDestino(st, stInicio())) {
       if (n > 0) { navPendiente = null; yendoInicio = true; history.go(-n); return; } // al regresar se ve con sus filtros
       var actual = history.state;
@@ -1840,6 +1846,7 @@
     olvidarDatos(false);
     cerrarVentanaUI();
     pintarVerComo();
+    subir = true;
     avisar(v ? 'Ahora ves la app como ' + nombreVerComo() + '.' : 'Volviste a tu perfil de administrador.');
     iniciar();
   }
