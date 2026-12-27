@@ -497,10 +497,6 @@ body { font-size: 17px; }
 .vista > .volver-chico:first-child + h2 { margin-top: 0; padding-top: 0; }
 .vista > .titulo-lapiz:first-child h2, .vista > #tbCab:first-child h2 { margin: 0; font-size: 26px; }
 .vista > #tbCab:first-child .sub { color: #dbe6ff; }
-@media (max-width: 699px) {
-  .vista > h2:has(+ .panel) { padding-bottom: 42px !important; margin-bottom: 0 !important; }
-  .vista > h2:has(+ .panel) + .panel { margin-top: -30px; position: relative; }
-}
 .vista > h2:has(+ :is(.ve-secciones, .fa-secciones, .modos)) { margin-bottom: 0 !important; padding-bottom: 4px !important; border-radius: 0 !important; background: var(--s) !important; }
 :is(.ve-secciones, .fa-secciones, .modos) { margin: 0 calc(-1 * var(--pad)) 16px; padding: 0 8px 4px; gap: 2px; background: var(--s) linear-gradient(var(--s1), var(--s)); border-radius: 0 0 24px 24px; }
 :is(.ve-secciones, .fa-secciones, .modos) .tramo { position: relative; min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #e4ecff; font-size: 16px; }
@@ -981,6 +977,63 @@ table.lt-pc td:first-child, table.lt-pc td.num { white-space: normal; }
   .completa .rs-abajo .btn { max-width: 420px; }
 }
 @media (min-width: 1240px) { .dash { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+
+/* ---------- versión 17 ---------- */
+/* Vender por pasos: se ve solo lo del paso (con data-ver="0" se ve todo junto). */
+[data-ver="1"] [data-paso]:not([data-paso~="1"]), [data-ver="2"] [data-paso]:not([data-paso~="2"]), [data-ver="3"] [data-paso]:not([data-paso~="3"]) { display: none !important; }
+.vp-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.vp-cab .btn-chico { flex: 1 1 auto; margin: 0; padding: 8px; min-height: 46px; display: flex; align-items: center; justify-content: center; gap: 6px; background: #fff; white-space: nowrap; }
+.vp-cab .btn-chico .ic { width: 20px; height: 20px; color: var(--s); }
+.vp-cab .btn-chico.ancho { flex-basis: 100%; }
+.vp-cab #vModoVer { flex: 1 1 auto; max-width: 180px; margin-left: auto; }
+@media (min-width: 700px) { .vp-cab .btn-chico, .vp-cab .btn-chico.ancho { flex: 0 0 auto; padding: 8px 16px; } }
+.vp-barra { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; margin-bottom: 14px; }
+.vp-barra button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; min-height: 76px; padding: 8px 4px; border: 0; background: none; color: var(--suave); font: inherit; cursor: pointer; }
+.vp-barra button:not(:first-child)::before { content: ""; position: absolute; top: 24px; right: calc(50% + 20px); width: calc(100% - 34px); height: 3px; border-radius: 2px; background: var(--sb); }
+.vp-barra button.hecho:not(:first-child)::before, .vp-barra button.aqui:not(:first-child)::before { background: var(--s); }
+.vp-barra .vp-n { position: relative; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 2px var(--sb); color: var(--s2); font-size: 16px; font-weight: bold; }
+.vp-barra .hecho .vp-n { background: var(--sc); box-shadow: inset 0 0 0 2px var(--s); }
+.vp-barra .aqui .vp-n { background: var(--s); color: #fff; box-shadow: none; }
+.vp-barra .vp-t { width: 100%; min-width: 0; text-align: center; }
+.vp-barra .vp-t b { display: block; font-size: 15px; color: var(--texto); }
+.vp-barra .aqui .vp-t b { color: var(--s2); }
+.vp-barra .vp-t small { display: block; font-size: 13px; line-height: 1.25; color: var(--suave); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.borradores li { display: block; }
+.breve { display: block; }
+.lote-fijo { flex: 1; min-width: 0; text-align: right; font-size: 15px; }
+/* Un dato fijo con su lápiz al lado. */
+.panel > .cifras + input, .panel > input + .seg, .panel > .seg + .acciones { margin-top: 12px; }
+.dato-fijo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.dato-fijo > div { flex: 1; min-width: 0; }
+.dato-fijo b { display: block; font-size: 22px; color: var(--s2); }
+.rm-lista { max-height: 46vh; overflow-y: auto; margin-bottom: 14px; }
+.rm-cambio { white-space: nowrap; }
+/* Todo derecho: el botón en el mismo renglón y de la misma altura que su cuadro. */
+.con-boton { align-items: stretch; }
+.con-boton input, .con-boton .btn-chico { margin-top: 0; margin-bottom: 0; }
+.con-boton .btn-chico { flex: none; min-height: 48px; }
+.fijo { min-height: 48px; display: flex; align-items: center; gap: 6px; }
+.fila > div > label { min-height: 1.3em; }
+.lista li.mp-fila { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; }
+.mp-fila .mp-nom { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.mp-fila .mp-nom strong { overflow-wrap: anywhere; }
+.mp-fila .btn-chico { flex: none; min-width: 98px; margin: 0; padding: 8px; }
+.mp-fila > .lapiz { float: none; margin: 0; }
+.lista li.mp-fila::after { content: none; }
+.mp-sin { flex: none; width: 44px; }
+.panel > .btn-chico:first-child, .panel > .btn-chico, .cliente-caja .btn-chico, .dato-fijo + .btn-chico { margin-left: 0; }
+.panel > h3 + p { margin-top: 6px; }
+.panel > :last-child, .panel > :last-child > :last-child { margin-bottom: 0; }
+.vp-nota label { margin-top: 0; }
+.vp-nota .acciones { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.vp-nota .acciones .btn-chico { margin: 0; }
+@media (min-width: 700px) { .vp-nota .acciones { display: flex; } }
+/* En teléfonos angostos la fecha completa cabe junto a su calendario. */
+@media (max-width: 389px) {
+  .fecha-campo { gap: 4px; }
+  .fecha-cal { width: 36px; }
+  .fecha-campo .fecha-txt { padding: 0 2px 0 6px; font-size: 16px; }
+}
 
 /* Hoja del cierre: solo existe al imprimir */
 #hojaImprimir { display: none; }
