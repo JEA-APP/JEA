@@ -5124,25 +5124,30 @@
   var vendedores = null;
   /** v13: quien autoriza dicta un token al vendedor que no tiene internet (v16: antes, "código por teléfono"; se abre con la llave de arriba). */
   function ventanaToken() {
+    // La ventana abre al instante; los vendedores llegan enseguida (antes se esperaba al servidor y parecía que el botón no servía).
     vendedores = null;
+    var cuerpo = ventana({ titulo: 'Token para vendedor sin internet', html: '<form id="fCodigo"><p class="sub">Para vender abajo del mínimo o un controlado. Solo sirve para esa venta y ese precio, por una hora.</p>' +
+      '<label for="cdVen">Vendedor</label><select id="cdVen" disabled><option value="">Buscando vendedores…</option></select>' +
+      '<label for="cdNum">Número de solicitud (te lo dicta él)</label><input id="cdNum" inputmode="numeric" maxlength="7" autocomplete="off" required>' +
+      '<label for="cdNota">Producto, piezas y precio que autorizas</label><input id="cdNota" maxlength="200" required><p class="sub">Si queda abajo del costo y no eres de Dirección, la venta se marcará para revisar.</p>' +
+      '<button type="submit" class="btn">Dar token</button><div id="cdSale"></div></form>' });
+    cuerpo.querySelector('#fCodigo').onsubmit = function (ev) {
+      ev.preventDefault();
+      var v = document.getElementById('cdVen').value, n = document.getElementById('cdNum').value.replace(/\D/g, ''), nota = document.getElementById('cdNota').value.trim();
+      if (!v) return avisar('Elige al vendedor.', true);
+      if (n.length !== 6) return avisar('El número de solicitud tiene 6 dígitos.', true);
+      if (!nota) return avisar('Escribe el producto y el precio.', true);
+      var b = this.querySelector('button[type=submit]'); enviando(b, true);
+      llamar('codigoAutorizacion', { vendedor_id: v, numero: n, nota: nota }).then(function (r) {
+        enviando(b, false); b.classList.add('oculto');
+        document.getElementById('cdSale').innerHTML = '<div class="nota-caja bien"><p>Díctale este token a ' + esc(r.vendedor) + ':</p><p class="codigo-grande">' + esc(r.codigo.slice(0, 3) + ' ' + r.codigo.slice(3)) + '</p></div>';
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
     conVendedores(function () {
-      var cuerpo = ventana({ titulo: 'Token para vendedor sin internet', html: '<form id="fCodigo"><p class="sub">Para vender abajo del mínimo o un controlado. Solo sirve para esa venta y ese precio, por una hora.</p>' +
-        '<label for="cdVen">Vendedor</label><select id="cdVen">' + opciones([{ valor: '', texto: 'Elige…' }].concat((vendedores || []).map(function (v) { return { valor: v.id, texto: v.nombre }; })), '') + '</select>' +
-        '<label for="cdNum">Número de solicitud (te lo dicta él)</label><input id="cdNum" inputmode="numeric" maxlength="7" autocomplete="off" required>' +
-        '<label for="cdNota">Producto, piezas y precio que autorizas</label><input id="cdNota" maxlength="200" required><p class="sub">Si queda abajo del costo y no eres de Dirección, la venta se marcará para revisar.</p>' +
-        '<button type="submit" class="btn">Dar token</button><div id="cdSale"></div></form>' });
-      cuerpo.querySelector('#fCodigo').onsubmit = function (ev) {
-        ev.preventDefault();
-        var v = document.getElementById('cdVen').value, n = document.getElementById('cdNum').value.replace(/\D/g, ''), nota = document.getElementById('cdNota').value.trim();
-        if (!v) return avisar('Elige al vendedor.', true);
-        if (n.length !== 6) return avisar('El número de solicitud tiene 6 dígitos.', true);
-        if (!nota) return avisar('Escribe el producto y el precio.', true);
-        var b = this.querySelector('button[type=submit]'); enviando(b, true);
-        llamar('codigoAutorizacion', { vendedor_id: v, numero: n, nota: nota }).then(function (r) {
-          enviando(b, false); b.classList.add('oculto');
-          document.getElementById('cdSale').innerHTML = '<div class="nota-caja bien"><p>Díctale este token a ' + esc(r.vendedor) + ':</p><p class="codigo-grande">' + esc(r.codigo.slice(0, 3) + ' ' + r.codigo.slice(3)) + '</p></div>';
-        }).catch(function (e) { enviando(b, false); avisarError(e); });
-      };
+      var se = cuerpo.isConnected && cuerpo.querySelector('#cdVen');
+      if (!se) return;
+      se.innerHTML = opciones([{ valor: '', texto: 'Elige…' }].concat((vendedores || []).map(function (v) { return { valor: v.id, texto: v.nombre }; })), '');
+      se.disabled = false;
     });
   }
 

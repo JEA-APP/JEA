@@ -972,6 +972,14 @@ table.lt-pc td:first-child, table.lt-pc td.num { white-space: normal; }
   .fijo-arriba .lista { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 10px; }
   .fijo-arriba .lista li { margin: 0; }
 }
+/* En la computadora, Por resurtir ampliado usa todo el ancho, en dos columnas. */
+@media (min-width: 1024px) {
+  .ventana.completa .ventana-caja { max-width: none; }
+  .ventana.completa .ventana-cab, .completa .rs-orden, .completa .rs-abajo { padding-left: 32px; padding-right: 32px; }
+  .completa .rs-lista { display: grid; grid-template-columns: 1fr 1fr; align-content: start; column-gap: 32px; padding: 0 32px; }
+  .completa .rs-abajo { display: flex; justify-content: center; }
+  .completa .rs-abajo .btn { max-width: 420px; }
+}
 @media (min-width: 1240px) { .dash { grid-template-columns: repeat(3, minmax(0,1fr)); } }
 
 /* Hoja del cierre: solo existe al imprimir */
