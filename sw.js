@@ -6,11 +6,11 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v19';
-var VERSION_APP = '15';
+var VERSION = 'jea-v20';
+var VERSION_APP = '16';
 var ESPERA_RED = 2500;
 importScripts('compartido.js');
-var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'logo-jea.png'];
+var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'icono-mascara-192.png', 'icono-mascara-512.png', 'logo-barra.svg', 'logo-barra-ancha.svg', 'logo-completo.svg'];
 
 /** Avisa a las pantallas abiertas que se está instalando una versión nueva. */
 function avisarPantallas() {

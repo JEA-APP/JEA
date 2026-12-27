@@ -16,8 +16,11 @@
 </head>
 <body>
   <header class="barra">
-    <img class="barra-logo" src="logo-jea.png" width="88" height="50" alt="JEA">
+    <!-- v16: el logo en blanco sobre el color de la sección; en la computadora, el ancho. -->
+    <picture><source media="(min-width: 1024px)" srcset="logo-barra-ancha.svg" width="179" height="52"><img class="barra-logo" src="logo-barra.svg" width="96" height="60" alt="JEA Distribuidora"></picture>
     <span class="barra-der"><span id="quien" class="quien"></span>
+      <!-- v16: token para el vendedor sin internet (solo quien puede autorizar). -->
+      <button type="button" id="token" class="engrane token oculto" aria-label="Token para vendedor sin internet" title="Token para vendedor sin internet"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.3 12.2 20 3.5M16 7.5l3 3M13.5 10l2 2"/></svg><span>Token</span></button>
       <button type="button" id="engrane" class="engrane oculto" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54a7.4 7.4 0 0 0-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58a7.6 7.6 0 0 0 0 1.88l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61l-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg></button></span>
   </header>
   <div id="actualiza" class="actualiza oculto" role="status"></div>
