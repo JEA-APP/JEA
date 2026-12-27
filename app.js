@@ -31,11 +31,11 @@
   // v13: estas solo se recuerdan mientras la app está abierta (traen costos o usuarios: no se guardan en el teléfono).
   var EN_MEMORIA = { cierreMes: true, detalleCierreProducto: true, listarEntradas: true, detalleEntrada: true, resurtirProveedores: true, propuestaSurtir: true, listarUsuarios: true, accesosRecientes: true, tablero: true, listarProveedores: true };
   var memoria = {};
-  LECTURAS.cierreRuta = LECTURAS.listarSolicitudes = true;
+  LECTURAS.cierreRuta = LECTURAS.listarSolicitudes = LECTURAS.conteosAbiertos = LECTURAS.verConteo = true;
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '14';
+  var VERSION_APP = '15';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -178,7 +178,7 @@
   /** v13: la lista de Revisar se guarda sin las partes que traen costos (la copia del teléfono no va cifrada). */
   function sinCostos(d) {
     if (!d || !d.secciones) return d;
-    var s = d.secciones.filter(function (x) { return ['autorizaciones', 'costos', 'sugerido'].indexOf(x.tipo) < 0; });
+    var s = d.secciones.filter(function (x) { return ['autorizaciones', 'costos', 'costo_iva', 'sugerido'].indexOf(x.tipo) < 0; });
     return { secciones: s, total: s.reduce(function (n, x) { return n + x.total; }, 0) };
   }
 
@@ -337,9 +337,54 @@
     return Number(m[3]) + ' ' + MESES[Number(m[2]) - 1] + ' ' + m[1] + (m[4] ? ', ' + m[4] + ':' + m[5] : '');
   }
 
-  function dinero(n) { return '$' + Number(n || 0).toFixed(2); }
+  function dinero(n) { n = Number(n || 0); return (n < -0.004 ? '-$' : '$') + Math.abs(n).toFixed(2); }
 
-  var ICONO_CAMARA = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>';
+  /** v15: un solo juego de íconos (dibujados aquí: iguales en cualquier teléfono, sin emojis). */
+  var ICONOS = {
+    imprimir: '<path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3"/><path d="M7 14h10v6.5H7Z"/>',
+    inicio: '<path d="M4 11.5 12 4l8 7.5V20h-5.5v-5h-5v5H4Z"/>',
+    camioneta: '<path d="M2.5 6.5h11.5v10H2.5ZM14 10h4l3.5 3.5v3H14Z"/><circle cx="7" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/>',
+    vender: '<path d="M3 4h2.5l2.3 11h10.7L21 7.5H6.3"/><circle cx="9" cy="19" r="1.6"/><circle cx="17" cy="19" r="1.6"/>',
+    notas: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z"/><path d="M9 8h6M9 12h6"/>',
+    clientes: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c.6-3.7 3.2-5.5 6.5-5.5s5.9 1.8 6.5 5.5M16 5.3a3.5 3.5 0 0 1 0 6.4M18 14.8c1.9.7 3.1 2.3 3.5 4.7"/>',
+    cliente: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
+    pedidos: '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 3h6v3H9ZM8.5 11h7M8.5 15h5"/>',
+    facturar: '<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4M9 12h6M9 16h4"/>',
+    facturacion: '<path d="M8 3h7l4 4v11H8Z"/><path d="M15 3v4h4M5 7v14h10"/>',
+    mes: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4M9 15l2 2 4-4"/>',
+    ruta: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/>',
+    ventas: '<circle cx="12" cy="12" r="9"/><path d="M15 9.3C14.5 8.3 13.4 7.9 12 7.9c-1.7 0-3 .8-3 2.05 0 2.9 6 1.3 6 4.1 0 1.25-1.3 2.05-3 2.05-1.5 0-2.7-.5-3.1-1.6M12 6.2v11.6"/>',
+    productos: '<path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9Z"/><path d="M3.7 7.6 12 12l8.3-4.4M12 12v9M7.8 5.3l8.3 4.4"/>',
+    lotes: '<circle cx="12" cy="13" r="8"/><path d="M12 8.5V13l3 2M9 2.5h6"/>',
+    almacenes: '<path d="M3 20V9l9-5 9 5v11"/><path d="M7 20v-8h10v8M7 16h10"/>',
+    comprar: '<path d="M5 3.5h11l3 3V20.5H5Z"/><path d="M8.5 9h7M8.5 13h4M12.5 18l4.5-4.5"/>',
+    mover: '<path d="M4 8.5h15l-4-4M20 15.5H5l4 4"/>',
+    entradas: '<path d="M12 3v11M7.5 9.5 12 14l4.5-4.5M4 15v5h16v-5"/>',
+    conteo: '<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8h1.5M12 8h4M8 12h1.5M12 12h4M8 16h1.5M12 16h4"/>',
+    revisar: '<path d="M12 4 2.8 19.5h18.4Z"/><path d="M12 10v4.5M12 17v.01"/>',
+    ajustes: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    mas: '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
+    agregar: '<path d="M6 12h12M12 6v12"/>',
+    menos: '<path d="M6 12h12"/>',
+    billete: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/>',
+    telefono: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 7.5h4M12 5.5l2 2-2 2M11 18.5h2"/>',
+    tarjeta: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 9.5h19M6 15h4"/>',
+    calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
+    caja_dinero: '<path d="M3 10h18v10H3ZM6 10l1.5-6h9L18 10M10 15h4"/>',
+    lupa: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
+    gasolina: '<path d="M4 20.5V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15.5M3 20.5h12M7 7.5h4v3H7ZM14 11h2a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-3-3"/>',
+    capsula: '<rect x="2.5" y="7.5" width="19" height="9" rx="4.5" transform="rotate(-45 12 12)"/><path d="m8.8 8.8 6.4 6.4"/>',
+    tableta: '<circle cx="12" cy="12" r="8"/><path d="M6.5 12h11"/>',
+    suero: '<path d="M8 3h8v3l2 2v7a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V8l2-2Z"/><path d="M6 11h12M12 18v3.5"/>',
+    jeringa: '<path d="m17 3 4 4M19 5l-3 3M9.5 7.5l7 7M15 6.5 7 14.5V17h2.5l8-8M7 17l-4 4M11 10l2 2"/>',
+    curacion: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8.5v7M8.5 12h7"/>',
+    equipo: '<path d="M6 3v5a4 4 0 0 0 8 0V3M10 12v3a4.5 4.5 0 0 0 9 0v-1.5"/><circle cx="19" cy="11.5" r="2"/>',
+    escudo: '<path d="M12 3 4.5 6v5.5c0 4.5 3 7.5 7.5 9.5 4.5-2 7.5-5 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>'
+  };
+  function ico(n) { return ICONOS[n] ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + ICONOS[n] + '</svg>' : ''; }
+
+  var ICONO_CAMARA = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 4 7.4 6.5H4.5A1.5 1.5 0 0 0 3 8v10.5A1.5 1.5 0 0 0 4.5 20h15a1.5 1.5 0 0 0 1.5-1.5V8a1.5 1.5 0 0 0-1.5-1.5h-2.9L15 4Z"/><circle cx="12" cy="13" r="3.6"/></svg>';
 
   /** Buscador a lo ancho con la cámara adentro (mismo en Existencias, Catálogo, Mover y Conteo). */
   function buscador(idInput, idBoton, valor, texto) {
@@ -468,6 +513,7 @@
     // v10: botones de la barra y logo de la empresa.
     if (typeof r.mi_barra === 'string') estado.miBarra = r.mi_barra;
     if (r.barras_perfil && typeof r.barras_perfil === 'object') estado.barrasPerfil = r.barras_perfil;
+    if (r.controlados_piden !== undefined) estado.controladosPiden = r.controlados_piden !== false; // v15
     if ('logo_ver' in r) revisarLogo(r.logo_ver || '');
     // v12: último respaldo de la hoja (el servidor solo lo manda al administrador).
     if ('respaldo' in r) {
@@ -906,7 +952,15 @@
     return st;
   }
 
+  /** v15: en el teléfono, el apartado activo de la franja azul siempre queda a la vista. */
+  function verTramoActivo() {
+    var a = $vista.querySelector('.ve-secciones .activo, .fa-secciones .activo, .modos .activo, .tb-tabs .activo'), c = a && a.parentNode;
+    if (c && c.scrollWidth > c.clientWidth) c.scrollLeft = Math.max(0, a.offsetLeft - c.offsetLeft - (c.clientWidth - a.offsetWidth) / 2);
+  }
   function mostrar(st) {
+    pintarPantalla(st); verTramoActivo();
+  }
+  function pintarPantalla(st) {
     st = normalizarSt(st) || Object.assign({}, stInicio(), { n: 0 });
     // v14: la vista sencilla es solo del teléfono (si se gira o se agranda la pantalla, sigue la normal).
     if (/^(facil|fventa|fcobrar)$/.test(st.p) && !esFacil()) st = Object.assign({}, st.p === 'fventa' && st.n ? { p: 'ventas', sub: 'vender' } : stInicio(), { n: st.n || 0 });
@@ -975,6 +1029,8 @@
   var AVISOS_MS = 30000;
   var avisosPrevios = null, relojAvisos = null;
   function recibeAvisos() { return !!estado.usuario && !!estado.token && (puedeP('autoriza_minimo', 'EDITAR') || puedeP('autoriza_costo', 'EDITAR') || puedeP('confirmar_pagos', 'EDITAR')) && puedeP('revisar', 'VER'); }
+  /** "Juan quiere vender un controlado" / "… abajo del mínimo". */
+  function queAutoriza(x) { return x.controlado ? 'vender un controlado' + (x.nivel === 'COSTO' ? ' abajo del costo' : (x.nivel === 'MINIMO' ? ' abajo del mínimo' : '')) : 'vender abajo del ' + (x.nivel === 'COSTO' ? 'costo' : 'mínimo'); }
   function pintarFranja(a) {
     var f = document.getElementById('franjaAvisos');
     if (!f) return;
@@ -982,7 +1038,7 @@
     f.classList.toggle('oculto', !n && !t);
     f.classList.toggle('urgente', !!(a && (n || a.vencidas)));
     if (!n && !t) return;
-    f.textContent = [n ? (n === 1 ? a.autorizaciones[0].vendedor + ' espera que autorices un precio' : n + ' precios por autorizar') : '',
+    f.textContent = [n ? (n === 1 ? a.autorizaciones[0].vendedor + ' espera que autorices ' + (a.autorizaciones[0].controlado ? 'un controlado' : 'un precio') : n + (a.autorizaciones.some(function (x) { return x.controlado; }) ? ' ventas por autorizar' : ' precios por autorizar')) : '',
       t ? t + (t === 1 ? ' transferencia por confirmar' : ' transferencias por confirmar') + (a.vencidas ? ' (' + a.vencidas + (a.vencidas === 1 ? ' pasó' : ' pasaron') + ' del límite)' : '') : ''].filter(Boolean).join(' · ') + ' · Ver';
     f.onclick = function () { abrirSiListo(n ? 'autorizaciones' : 'transferencias'); };
   }
@@ -1000,7 +1056,7 @@
       pintarFranja(a);
       if (!ya) return;
       var nuevas = a.autorizaciones.filter(function (x) { return ya.ids.indexOf(x.id) < 0; });
-      if (nuevas.length) alertar(nuevas[0].vendedor + ' pide autorizar un precio', nuevas[0].cliente ? 'Cliente: ' + nuevas[0].cliente : '');
+      if (nuevas.length) alertar(nuevas[0].vendedor + ' pide autorizar ' + (nuevas[0].controlado ? 'un controlado' : 'un precio'), nuevas[0].cliente ? 'Cliente: ' + nuevas[0].cliente : '');
       else if (a.transferencias > ya.t) alertar('Transferencia por confirmar', 'Revisa en el banco si ya llegó.');
       else return;
       if (estado.vista === 'revisar' && estado.repintar && !ventanaActual) estado.repintar();
@@ -1028,27 +1084,27 @@
 
   var DESTINOS = [
     // v14: tablero de Dirección o "Mi día" del vendedor (en la computadora es lo primero que ve).
-    { id: 'inicio', get texto() { return rolEf() === 'VENDEDOR' ? 'Mi día' : 'Tablero'; }, ico: '🏠', st: { p: 'inicio' }, ver: function () { return esDir() || (rolEf() === 'VENDEDOR' && !esFacil()); } },
-    { id: 'camioneta', texto: 'Mi camioneta', ico: '🚐', st: { p: 'camioneta' }, ver: function () { return rolEf() === 'VENDEDOR'; } },
-    { id: 'vender', texto: 'Vender', ico: '🛒', st: { p: 'ventas', sub: 'vender' }, ver: function () { return puedeP('ventas', 'EDITAR'); } },
-    { id: 'notas', texto: 'Notas', ico: '🧾', st: { p: 'ventas', sub: 'notas' }, ver: function () { return puedeP('ventas', 'VER'); } },
-    { id: 'clientes', texto: 'Clientes', ico: '👥', st: { p: 'ventas', sub: 'clientes' }, ver: function () { return puedeP('clientes', 'VER'); } },
-    { id: 'pedidos', texto: 'Pedidos', ico: '📋', st: { p: 'ventas', sub: 'pedidos' }, ver: function () { return puedeP('pedidos', 'VER'); } },
-    { id: 'facturar', texto: 'Por facturar', ico: '🧮', st: { p: 'facturacion', sub: 'facturar' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'inicio', get texto() { return rolEf() === 'VENDEDOR' ? 'Mi día' : 'Tablero'; }, ico: 'inicio', st: { p: 'inicio' }, ver: function () { return esDir() || (rolEf() === 'VENDEDOR' && !esFacil()); } },
+    { id: 'camioneta', texto: 'Mi camioneta', ico: 'camioneta', st: { p: 'camioneta' }, ver: function () { return rolEf() === 'VENDEDOR'; } },
+    { id: 'vender', texto: 'Vender', ico: 'vender', st: { p: 'ventas', sub: 'vender' }, ver: function () { return puedeP('ventas', 'EDITAR'); } },
+    { id: 'notas', texto: 'Notas', ico: 'notas', st: { p: 'ventas', sub: 'notas' }, ver: function () { return puedeP('ventas', 'VER'); } },
+    { id: 'clientes', texto: 'Clientes', ico: 'clientes', st: { p: 'ventas', sub: 'clientes' }, ver: function () { return puedeP('clientes', 'VER'); } },
+    { id: 'pedidos', texto: 'Pedidos', ico: 'pedidos', st: { p: 'ventas', sub: 'pedidos' }, ver: function () { return puedeP('pedidos', 'VER'); } },
+    { id: 'facturar', texto: 'Por facturar', ico: 'facturar', st: { p: 'facturacion', sub: 'facturar' }, ver: function () { return puedeP('facturar', 'VER'); } },
     // v11: Facturación aparte de Ventas (Por facturar y Cierre de mes), solo para quien factura.
-    { id: 'facturacion', texto: 'Facturación', ico: '📑', st: { p: 'facturacion' }, ver: function () { return puedeP('facturar', 'VER'); } },
-    { id: 'mes', texto: 'Cierre de mes', ico: '📆', st: { p: 'facturacion', sub: 'mes' }, ver: function () { return puedeP('facturar', 'VER'); } },
-    { id: 'ruta', texto: 'Cierre de ruta', ico: '🚚', st: { p: 'ventas', sub: 'ruta' }, ver: function () { return puedeP('cierre_ruta', 'VER') || !!miCamioneta(); } },
-    { id: 'ventas', texto: 'Ventas', ico: '💲', st: { p: 'ventas' }, ver: function () { return seccionesVentas().length > 0; } },
-    { id: 'productos', texto: 'Productos', ico: '📦', st: { p: 'productos' }, ver: function () { return true; } },
-    { id: 'lotes', texto: 'Caducidades', ico: '⏳', st: { p: 'productos', modo: 'lotes' }, ver: function () { return true; } },
-    { id: 'almacenes', texto: 'Almacenes', ico: '🏬', st: { p: 'almacenes' }, ver: function () { return puedeP('almacenes', 'VER') || puedeP('mover', 'EDITAR') || puedeP('contar', 'EDITAR') || puedeP('entradas', 'EDITAR'); } },
-    { id: 'comprar', texto: 'Pedir a proveedor', ico: '📝', st: { p: 'pedidosprov' }, ver: function () { return puedeP('pedir_proveedor', 'EDITAR'); } },
-    { id: 'mover', texto: 'Mover', ico: '🔀', st: { p: 'mover' }, ver: function () { return puedeP('mover', 'EDITAR'); } },
-    { id: 'entradas', texto: 'Entradas', ico: '📥', st: { p: 'entradas' }, ver: function () { return puedeP('entradas', 'EDITAR'); } },
-    { id: 'conteo', texto: 'Conteo', ico: '🔢', st: { p: 'conteo' }, ver: function () { return puedeP('contar', 'EDITAR'); } },
-    { id: 'revisar', texto: 'Revisar', ico: '⚠', st: { p: 'revisar' }, ver: function () { return puedeP('revisar', 'VER'); } },
-    { id: 'ajustes', texto: 'Ajustes', ico: '⚙', st: { p: 'ajustes' }, ver: function () { return true; } }
+    { id: 'facturacion', texto: 'Facturación', ico: 'facturacion', st: { p: 'facturacion' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'mes', texto: 'Cierre de mes', ico: 'mes', st: { p: 'facturacion', sub: 'mes' }, ver: function () { return puedeP('facturar', 'VER'); } },
+    { id: 'ruta', texto: 'Cierre de ruta', ico: 'ruta', st: { p: 'ventas', sub: 'ruta' }, ver: function () { return puedeP('cierre_ruta', 'VER') || !!miCamioneta(); } },
+    { id: 'ventas', texto: 'Ventas', ico: 'ventas', st: { p: 'ventas' }, ver: function () { return seccionesVentas().length > 0; } },
+    { id: 'productos', texto: 'Productos', ico: 'productos', st: { p: 'productos' }, ver: function () { return true; } },
+    { id: 'lotes', texto: 'Caducidades', ico: 'lotes', st: { p: 'productos', modo: 'lotes' }, ver: function () { return true; } },
+    { id: 'almacenes', texto: 'Almacenes', ico: 'almacenes', st: { p: 'almacenes' }, ver: function () { return puedeP('almacenes', 'VER') || puedeP('mover', 'EDITAR') || puedeP('contar', 'EDITAR') || puedeP('entradas', 'EDITAR'); } },
+    { id: 'comprar', texto: 'Pedir a proveedor', ico: 'comprar', st: { p: 'pedidosprov' }, ver: function () { return puedeP('pedir_proveedor', 'EDITAR'); } },
+    { id: 'mover', texto: 'Mover', ico: 'mover', st: { p: 'mover' }, ver: function () { return puedeP('mover', 'EDITAR'); } },
+    { id: 'entradas', texto: 'Entradas', ico: 'entradas', st: { p: 'entradas' }, ver: function () { return puedeP('entradas', 'EDITAR'); } },
+    { id: 'conteo', texto: 'Conteo', ico: 'conteo', st: { p: 'conteo' }, ver: function () { return puedeP('contar', 'EDITAR'); } },
+    { id: 'revisar', texto: 'Revisar', ico: 'revisar', st: { p: 'revisar' }, ver: function () { return puedeP('revisar', 'VER'); } },
+    { id: 'ajustes', texto: 'Ajustes', ico: 'ajustes', st: { p: 'ajustes' }, ver: function () { return true; } }
   ];
   // Los de siempre de cada perfil, mientras el administrador no elija otros.
   var BARRA_INICIO = {
@@ -1113,13 +1169,13 @@
     var otros = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && d.ver(); });
     function boton(d, oculto) {
       return '<button type="button" data-destino="' + d.id + '" data-vista="' + esc(d.st.p === 'productos' && d.st.modo === 'lotes' ? 'existencias' : d.st.p) + '"' + (oculto ? ' class="oculto" tabindex="-1" aria-hidden="true"' : '') + '>' +
-        '<span class="ico" aria-hidden="true">' + d.ico + '</span><span class="txt">' + esc(d.texto) + '</span></button>';
+        '<span class="ico" aria-hidden="true">' + ico(d.ico) + '</span><span class="txt">' + esc(d.texto) + '</span></button>';
     }
     var sinPermiso = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && !d.ver(); });
     menu.innerHTML = barra.map(function (id) { return boton(destinoPorId(id)); }).join('') +
       // Lo que no está en la barra (se usa desde "Más") va escondido; lo que el perfil no puede usar, marcado como oculto.
       '<span class="menu-otros">' + otros.map(function (d) { return boton(d); }).join('') + sinPermiso.map(function (d) { return boton(d, true); }).join('') + '</span>' +
-      '<button type="button" data-vista="mas" id="menuMas"><span class="ico" aria-hidden="true">☰</span><span class="txt">Más</span></button>';
+      '<button type="button" data-vista="mas" id="menuMas"><span class="ico" aria-hidden="true">' + ico('mas') + '</span><span class="txt">Más</span></button>';
     Array.prototype.forEach.call(menu.querySelectorAll('button'), function (b) {
       b.onclick = function () { if (estado.listo) ir(b.dataset.destino || b.dataset.vista); };
     });
@@ -1160,7 +1216,7 @@
     var facil = esFacil(), barra = facil ? [] : miBarra();
     var otros = DESTINOS.filter(function (d) { return barra.indexOf(d.id) < 0 && d.ver(); });
     $vista.innerHTML = '<h2>Más</h2><div class="mas-lista">' + otros.map(function (d) {
-      return '<button type="button" class="mas-item" data-destino="' + d.id + '"><span class="ico" aria-hidden="true">' + d.ico + '</span>' + esc(d.texto) + '</button>';
+      return '<button type="button" class="mas-item" data-destino="' + d.id + '"><span class="ico" aria-hidden="true">' + ico(d.ico) + '</span>' + esc(d.texto) + '</button>';
     }).join('') + '</div>' + (facil ? '' :
       '<div class="panel"><h3>Mis botones de abajo</h3><p class="sub">Elige los 4 botones que ves abajo. El primero es donde abre la app.</p>' +
       (estado.verComo ? '<p class="sub">Estás viendo la app como otro perfil: ves sus botones. Para cambiarlos usa Ajustes &gt; Botones de cada perfil.</p>'
@@ -2149,7 +2205,7 @@
     // Apartado propio en naranja, con contador: no se confunde con la lista de Existencias.
     caja.className = 'resurtir-sec';
     caja.innerHTML = '<button type="button" class="resurtir' + (verResurtir ? ' activo' : '') + '" id="exResBtn" aria-expanded="' + verResurtir + '">' +
-      '<span>⚠ Por resurtir</span> <span class="contador">' + (lista.length + faltan.length) + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
+      '<span class="con-ic">' + ico('revisar') + 'Por resurtir</span> <span class="contador">' + (lista.length + faltan.length) + '</span> <span class="flecha">' + (verResurtir ? 'Ocultar' : 'Ver lista') + '</span></button>' +
       // v11: pedidos a proveedor (agrupados por proveedor habitual, con el último costo de cada uno): v14: quien puede pedir; los costos, solo quien los ve.
       (puedeP('pedir_proveedor', 'EDITAR') ? '<button type="button" class="btn-chico" id="exPedirProv">Pedir a proveedores</button>' : '') +
       (verResurtir ? '<div class="caja-desliza"><ul class="lista" id="exResLista">' + lista.map(function (x) {
@@ -2752,11 +2808,11 @@
         '<div class="fila fila-alineada"><div><label for="fpIva">IVA</label><select id="fpIva" name="iva">' + opcionesIva(p.iva || '', p.categoria || '') + '</select></div>' +
         '<div><label for="fpControlado">Medicamento controlado</label><select id="fpControlado" name="controlado">' + opciones([{ valor: '', texto: 'No' }, { valor: 'SI', texto: 'Sí' }], p.controlado === 'SI' ? 'SI' : '') + '</select></div></div>' +
         '<p class="sub" id="fpIvaAyuda">Los precios ya incluyen IVA. Confírmalo con tu contador: medicamentos suelen ir en 0 % y material de curación en 16 %.</p>' +
-        (verCostos ? '<div class="fila"><div><label for="fpCosto">Costo por pieza</label><input id="fpCosto" name="costo" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
+        (verCostos ? '<div class="fila"><div><label for="fpCosto">Costo por pieza (con IVA)</label><input id="fpCosto" name="costo" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
           '<div><label for="fpMargen">Margen mínimo (%)</label><input id="fpMargen" name="margen_min" type="number" min="0" max="1000" step="0.1" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
           '<div class="fila"><div><label>Mínimo por pieza</label><input name="precio_min_pieza" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div>' +
           '<div class="solo-caja solo-caja-precio"><label>Mínimo por caja</label><input name="precio_min_caja" type="number" min="0" step="0.01" inputmode="decimal" disabled placeholder="Cargando…"></div></div>' +
-          '<div id="fpSugerido"></div>' +
+          '<div id="fpCostoIva"></div><div id="fpSugerido"></div>' +
           '<p class="sub">El mínimo se calcula solo con cada cambio de costo o margen: costo + margen mínimo (el del producto o, si lo dejas vacío, el general de Ajustes). Si lo cambias a mano, ya no se mueve solo. Es lo más bajo que un vendedor puede dar; los vendedores lo ven, pero nunca el costo.</p>' : '') +
         '<div id="fpPrecios" class="sub"></div>' +
         '<details id="fpMas"' + (detallesAbiertos ? ' open' : '') + '><summary>Más detalles</summary>' +
@@ -2936,6 +2992,9 @@
       var secretos = SECRETOS.map(campo);
       var listos = function (d) {
         d = d || {};
+        // v15: producto nuevo desde una factura: ya trae su costo con IVA.
+        var propuesto = !id && editarCostos && op.inicial && Number(op.inicial.costo) > 0 ? redondea(op.inicial.costo) : 0;
+        if (Number(d.costo) > 0 && d.con_iva === false && Number(d.iva) > 0) document.getElementById('fpCostoIva').innerHTML = '<div class="nota-caja">Este costo se guardó antes de la versión 15: confirma que ya incluye el IVA. Si no, corrígelo.</div>';
         margenGeneral = Number(d.margen_general) || 0;
         secretos.forEach(function (el) {
           var v = d[el.name];
@@ -2947,11 +3006,13 @@
           el.readOnly = !editarCostos;
         });
         minimosListos = true;
+        if (propuesto) campo('costo').value = propuesto;
         // Los mínimos guardados cuentan como automáticos si coinciden con el cálculo.
         var sug = minimoSugerido(campo('costo').value, margenActual(), piezas());
         var mpv = Number(campo('precio_min_pieza').value) || 0, mcv = Number(campo('precio_min_caja').value) || 0;
         auto.minPieza = !mpv || !!(sug && mpv === sug.pieza);
         auto.minCaja = !mcv || mcv === redondea(mpv * piezas());
+        if (propuesto) recalcular('costo');
         actualizar();
       };
       var pedido = id ? llamar('detalleProducto', { id: id }) : llamar('ajustesCostos').then(function (a) { return { margen_general: a && a.margen_general }; }, function () { return {}; });
@@ -2989,6 +3050,7 @@
         if (!minimosListos || !editarCostos || String(datos[k]) === String(costosIniciales[k] || '')) delete datos[k];
       });
       if (!porCaja.checked && datos.precio_min_caja !== undefined) datos.precio_min_caja = 0;
+      if (datos.costo !== undefined) datos.costo_con_iva = true;
       if (id) datos.base_actualizado = br.base;
       if (forzar) datos.forzar = true;
       var b = f.querySelector('button[type=submit]'); enviando(b, true);
@@ -3379,11 +3441,270 @@
 
   // ---------- conteo físico ----------
 
+  function formularioNuevo(codigo, gen, alElegir) {
+    var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
+    // Va fuera del formulario del conteo (no se puede meter un form dentro de otro).
+    var caja = document.getElementById('conNuevo');
+    caja.innerHTML = '<div class="nota-caja"><h3>Registrar producto</h3>' +
+      '<label>Código de barras</label><input id="cnCodigo" value="' + esc(codigoParaGuardar(codigo)) + '" readonly>' +
+      '<label for="cnTipo">Ese código es de</label><select id="cnTipo"><option value="PIEZA">Una pieza</option><option value="CAJA">Una caja</option></select>' +
+      '<label for="cnNombre">Nombre</label><input id="cnNombre" maxlength="120">' +
+      '<label for="cnCategoria">Categoría</label><select id="cnCategoria">' + opcionesCategoria('') + '</select>' +
+      '<div id="cnClave" class="clave-auto"></div>' +
+      '<label for="cnPres">' + esc(TEXTO_PRESENTACION) + ' (opcional)</label><input id="cnPres" maxlength="80" placeholder="Ej.: caja con 100 piezas">' +
+      '<div class="fila"><div><label for="cnUnidad">Unidad</label><select id="cnUnidad">' + opcionesUnidad('pieza') + '</select></div>' +
+      '<div><label for="cnPiezas">Piezas por caja</label><input id="cnPiezas" type="number" min="1" step="1" inputmode="numeric" value="1"></div></div>' +
+      '<div class="fila">' +
+      '<div><label for="cnLote">Lleva lote y caducidad</label><select id="cnLote">' + opciones(sn, 'SI') + '</select></div></div>' +
+      '<div class="fila"><div><label for="cnIva">IVA</label><select id="cnIva">' + opcionesIva('', '') + '</select></div>' +
+      '<div><label for="cnControlado">Medicamento controlado</label><select id="cnControlado">' + opciones([{ valor: '', texto: 'No' }, { valor: 'SI', texto: 'Sí' }], '') + '</select></div></div>' +
+      '<button class="btn" type="button" id="cnGuardar">Guardar y volver al conteo</button>' +
+      '<button class="btn sec" type="button" id="cnCancelar">Cancelar</button></div>';
+    document.getElementById('cnNombre').focus();
+    function clave() { document.getElementById('cnClave').textContent = 'Clave que se genera: ' + claveSiguiente(abrevCategoria(document.getElementById('cnCategoria').value)) + '.'; }
+    document.getElementById('cnCategoria').onchange = function () { clave(); var s = document.getElementById('cnIva'); s.innerHTML = opcionesIva(s.value, this.value); };
+    clave();
+    document.getElementById('cnCancelar').onclick = function () { caja.innerHTML = ''; };
+    document.getElementById('cnGuardar').onclick = function () {
+      var nombre = document.getElementById('cnNombre').value.trim();
+      if (!nombre) return avisar('Escribe el nombre del producto.', true);
+      var b = this;
+      var tipoCod = document.getElementById('cnTipo').value;
+      if (tipoCod === 'CAJA' && !(Number(document.getElementById('cnPiezas').value) > 1)) return avisar('Escribe cuántas piezas trae la caja.', true);
+      enviando(b, true);
+      llamar('registrarProductoConteo', {
+        codigo_barras: codigoParaGuardar(codigo), tipo_codigo: tipoCod, nombre: nombre, presentacion: document.getElementById('cnPres').value.trim(),
+        categoria: document.getElementById('cnCategoria').value, unidad: document.getElementById('cnUnidad').value,
+        piezas_caja: document.getElementById('cnPiezas').value, requiere_lote: document.getElementById('cnLote').value,
+        iva: document.getElementById('cnIva').value, controlado: document.getElementById('cnControlado').value
+      }).then(function (p) {
+        if (!vigente(gen)) return;
+        estado.productos.push(p);
+        estado.productos.sort(function (a, c) { return a.nombre.localeCompare(c.nombre); });
+        var sel = document.getElementById('conProd');
+        sel.innerHTML = opcionesProductos(p.id);
+        sel.value = p.id;
+        document.getElementById('conBus').value = '';
+        alElegir();
+        avisar('Producto registrado: ' + p.nombre + '. Sigue con el conteo.');
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+  }
+
+  // ---------- v15: conteo por partes (por estante o en varios días) ----------
+
+  function modoConteo(partes) {
+    return '<div class="seg modo-conteo" role="group" aria-label="Forma de contar"><button type="button" class="chip' + (partes ? '' : ' activo') + '" data-partes="" aria-pressed="' + !partes + '">Un producto</button><button type="button" class="chip' + (partes ? ' activo' : '') + '" data-partes="1" aria-pressed="' + !!partes + '">Por partes</button></div>';
+  }
+  function conectarModoConteo(st) {
+    Array.prototype.forEach.call(document.querySelectorAll('.modo-conteo button'), function (b) {
+      b.onclick = function () {
+        var x = Object.assign({}, st, { partes: b.dataset.partes ? 1 : 0, cp: '', n: nivel() });
+        if (!!st.partes === !!x.partes) return;
+        history.replaceState(x, ''); mostrar(x);
+      };
+    });
+  }
+  var conteoEstante = ''; // el estante se queda puesto entre un producto y otro
+  function partesEnCola(id) { return pendientes().filter(function (x) { return x.accion === 'agregarParteConteo' && x.datos.conteo_id === id; }); }
+
+  function vistaConteoPartes(st) {
+    if (st.cp) return vistaUnConteo(st);
+    var gen = estado.gen;
+    $vista.innerHTML = desdeAlmacen(st) + '<h2>Conteo físico</h2>' + modoConteo(true) +
+      '<p class="sub">Cuenta por estante o en varios días. Lo contado se va guardando y las existencias no cambian hasta que termines. Lo que no cuentes se queda como está.</p>' +
+      '<ul class="lista" id="cpAbiertos"><li>Cargando…</li></ul>' +
+      '<form class="panel" id="fCp"><h3>Empezar un conteo</h3><label for="cpUb">Ubicación</label><select id="cpUb" required>' + opcionesUbicaciones(st.ub || '') + '</select>' +
+      '<label for="cpNom">Nombre (opcional)</label><input id="cpNom" maxlength="60" placeholder="Ej. Conteo de enero"><button type="submit" class="btn">Empezar</button></form>';
+    conectarDesdeAlmacen(); conectarModoConteo(st);
+    function entrar(c) { conteoEstante = ''; abrir({ p: 'conteo', partes: 1, cp: c.id, cpn: c.nombre, cpu: c.ubicacion_id }); }
+    document.getElementById('fCp').onsubmit = function (ev) {
+      ev.preventDefault();
+      var ub = document.getElementById('cpUb').value, b = this.querySelector('button[type=submit]');
+      if (!ub) return avisar('Elige la ubicación.', true);
+      enviando(b, true);
+      llamar('iniciarConteo', { ubicacion_id: ub, nombre: document.getElementById('cpNom').value.trim() }).then(function (c) { if (vigente(gen)) entrar(c); }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+    alInstante('conteosAbiertos', {}, cajaDe('cpAbiertos', gen), function (l) {
+      var ul = document.getElementById('cpAbiertos');
+      ul.innerHTML = l.length ? l.map(function (c, i) {
+        return '<li class="clic" data-cp="' + i + '"><div class="mov-cab"><strong>' + esc(c.nombre) + '</strong><span class="etq pronto">Abierto</span></div><div class="sub">' + esc(c.ubicacion) + ' · empezó el ' + esc(fechaHora(c.creado)) + (c.quien ? ' · ' + esc(c.quien) : '') + '</div><div class="cant"><span>Contados: <b>' + cuantas(c.productos, 'producto') + '</b></span>' + (c.estantes ? '<span>En <b>' + cuantas(c.estantes, 'estante') + '</b></span>' : '') + '</div></li>';
+      }).join('') : '<li class="sub">No hay conteos abiertos.</li>';
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-cp]'), function (li) { li.onclick = function () { entrar(l[Number(li.dataset.cp)]); }; });
+    }, function (e) { document.getElementById('cpAbiertos').innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>'; });
+  }
+
+  function vistaUnConteo(st) {
+    var gen = estado.gen, datos = null, codigoNuevo = '';
+    $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Conteos</button><h2>' + esc(st.cpn || 'Conteo') + '</h2><p class="sub">' + esc(nombreUbicacion(st.cpu)) + '. Si un producto está en dos estantes, cuéntalo en el mismo conteo: se suma.</p>' +
+      '<form id="fParte" class="panel"><label for="cpEst">Estante o lugar (opcional)</label><input id="cpEst" name="estante" maxlength="40" value="' + esc(conteoEstante) + '" placeholder="Ej. Estante 3">' +
+      '<label for="conBus">Producto</label>' + buscador('conBus', 'conEsc', '') + '<select name="producto_id" id="conProd" required aria-label="Producto">' + opcionesProductos('') + '</select>' +
+      '<div id="conNuevo"></div><div id="cpCodigos"></div>' +
+      '<div class="fila"><div><label for="cpLote">Lote</label><input id="cpLote" name="lote" maxlength="40"></div><div><label for="cpCad">Caducidad</label><input id="cpCad" name="caducidad" type="date"></div></div>' +
+      camposCantidad('cp', ['Facturado contado', 'No facturado contado'], true) + '<p class="sub">Lo vacío no se cambia; si contaste y no hay, escribe 0.</p>' +
+      '<button class="btn" type="submit">Agregar al conteo</button></form>' +
+      '<div id="cpPend"></div><h3>Contado hasta ahora</h3><ul class="lista" id="cpPartes"><li>Cargando…</li></ul>' +
+      '<div class="fila botones"><button type="button" class="btn sec" id="cpCancelar">Cancelar conteo</button><button type="button" class="btn" id="cpTerminar">Revisar y terminar</button></div>';
+    document.getElementById('volver').onclick = function () { regresar('conteo'); };
+    var f = document.getElementById('fParte');
+    function elegido() { return productoPorId(document.getElementById('conProd').value); }
+    function alElegir() {
+      if (!vigente(gen)) return;
+      ajustarCantidades(f, 'cp', elegido());
+      if (!codigoNuevo) document.getElementById('conNuevo').innerHTML = '';
+      pintarCodigos();
+    }
+    document.getElementById('conProd').onchange = alElegir;
+    document.getElementById('cpEst').oninput = function () { conteoEstante = this.value; };
+    f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'cp', elegido()); };
+    filtrarSelector('conBus', 'conProd', alElegir);
+    ajustarCantidades(f, 'cp', null);
+
+    /** El producto elegido no tiene código de pieza o de caja: se escanea y se guarda aquí mismo. */
+    function pintarCodigos() {
+      var caja = document.getElementById('cpCodigos'), p = elegido();
+      if (!p) { caja.innerHTML = codigoNuevo ? '<div class="nota-caja">Elige arriba de qué producto es el código <b>' + esc(codigoNuevo) + '</b>.</div>' : ''; return; }
+      var faltan = [];
+      if (!p.codigo_barras) faltan.push(['PIEZA', 'de la pieza']);
+      if (Number(p.piezas_caja) > 1 && !p.codigo_caja) faltan.push(['CAJA', 'de la caja de ' + p.piezas_caja]);
+      if (!faltan.length) { caja.innerHTML = codigoNuevo ? '<div class="nota-caja">' + esc(p.nombre) + ' ya tiene sus códigos. El código ' + esc(codigoNuevo) + ' no se guardó.</div>' : ''; return; }
+      caja.innerHTML = '<div class="nota-caja"><b>Le falta el código de barras.</b> Escanéalo ahora y queda guardado.' + faltan.map(function (x) {
+        return '<label for="cpC' + x[0] + '">Código ' + esc(x[1]) + '</label><div class="con-boton"><div class="buscador"><input id="cpC' + x[0] + '" autocomplete="off" maxlength="40" value="' + esc(codigoNuevo) + '">' + botonEscaner('cpE' + x[0]) + '</div><button type="button" class="btn-chico" data-codigo="' + x[0] + '">Guardar código</button></div>';
+      }).join('') + '</div>';
+      faltan.forEach(function (x) { conEscaner('cpE' + x[0], function (cod) { var el = document.getElementById('cpC' + x[0]); if (el) el.value = codigoParaGuardar(cod); }); });
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-codigo]'), function (b) {
+        b.onclick = function () {
+          var cod = codigoParaGuardar(document.getElementById('cpC' + b.dataset.codigo).value);
+          if (!cod) return avisar('Escanea o escribe el código.', true);
+          var de = codigoInfo(cod);
+          if (de && de.p.id !== p.id) return avisar('Ese código ya es de ' + de.p.nombre + '.', true);
+          enviando(b, true, '…');
+          llamar('codigoDesdeConteo', { producto_id: p.id, codigo: cod, tipo: b.dataset.codigo }).then(function () { return cargarBase(); }).then(function () {
+            avisar('Código guardado en ' + p.nombre + '.');
+            codigoNuevo = '';
+            if (vigente(gen)) alElegir();
+          }).catch(function (e) { enviando(b, false); avisarError(e); });
+        };
+      });
+    }
+    conEscaner('conEsc', function (codigo) {
+      if (!vigente(gen)) return;
+      codigoNuevo = '';
+      elegirPorCodigo('conProd', codigo, function (info) {
+        document.getElementById('conBus').value = '';
+        alElegir();
+        if (info && info.lote) f.querySelector('[name=lote]').value = info.lote;
+        if (info && info.caducidad) f.querySelector('[name=caducidad]').value = info.caducidad;
+      }, function (cod) {
+        var alta = puedeP('productos', 'EDITAR'), rapido = puedeP('registrar_conteo', 'EDITAR');
+        document.getElementById('conBus').value = '';
+        document.getElementById('conNuevo').innerHTML = '<div class="nota-caja">Código leído, no está en tu catálogo: <b>' + esc(codigoParaGuardar(cod)) + '</b><div class="acciones"><button type="button" class="btn-chico" id="cpEsDe">Es de un producto del catálogo</button>' + (alta || rapido ? '<button type="button" class="btn-chico" id="cpEsNuevo">Es un producto nuevo</button>' : '') + '</div></div>';
+        document.getElementById('cpEsDe').onclick = function () { codigoNuevo = codigoParaGuardar(cod); document.getElementById('conNuevo').innerHTML = ''; document.getElementById('conProd').value = ''; pintarCodigos(); document.getElementById('conBus').focus(); };
+        var n = document.getElementById('cpEsNuevo');
+        if (n) n.onclick = function () {
+          if (!alta) return formularioNuevo(cod, gen, alElegir);
+          formProducto('', { inicial: { codigo_barras: codigoParaGuardar(cod) }, alGuardar: function (p) {
+            if (!p || !vigente(gen)) return;
+            var sel = document.getElementById('conProd'); sel.innerHTML = opcionesProductos(p.id); sel.value = p.id; alElegir();
+          } });
+        };
+      });
+    });
+    f.onsubmit = function (ev) {
+      ev.preventDefault();
+      var d = formulario('fParte'), p = elegido();
+      if (!p) return avisar('Elige el producto.', true);
+      if (p.requiere_lote === 'SI' && (!d.lote.trim() || !d.caducidad)) return avisar('Escribe el lote y la caducidad de la etiqueta.', true);
+      if (!['cajas_facturada', 'cant_facturada', 'cajas_no_facturada', 'cant_no_facturada'].some(function (k) { return d[k] !== undefined && d[k] !== ''; })) return avisar('Escribe cuántas piezas contaste (0 si no hay).', true);
+      d.conteo_id = st.cp;
+      d.fecha_tel = horaTelefono();
+      var b = f.querySelector('button[type=submit]'); enviando(b, true);
+      guardarOEncolar('agregarParteConteo', d, 'Conteo: ' + p.nombre + (d.lote ? ', lote ' + d.lote : ''), 'envio_id').then(function (x) {
+        avisar(x.pendiente ? 'Sin señal: quedó guardado en el teléfono y se envía solo.' : 'Agregado: ' + p.nombre + '.');
+        if (!vigente(gen)) return;
+        enviando(b, false);
+        ['lote', 'caducidad'].forEach(function (n) { f.querySelector('[name=' + n + ']').value = ''; });
+        limpiarCantidades(f);
+        var sel = document.getElementById('conProd'); sel.innerHTML = opcionesProductos(''); sel.value = ''; document.getElementById('conBus').value = '';
+        codigoNuevo = ''; alElegir(); cargar();
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+
+    function dePiezas(x) { return [x.F !== '' ? x.F + ' facturadas' : '', x.NF !== '' ? x.NF + ' no facturadas' : ''].filter(Boolean).join(' y '); }
+    function pintarPartes() {
+      var ul = document.getElementById('cpPartes');
+      pintarPend();
+      ul.innerHTML = datos && datos.partes.length ? datos.partes.map(function (x) {
+        return '<li><div class="mov-cab"><strong>' + esc(x.nombre) + '</strong><button type="button" class="enlace" data-quitar="' + esc(x.id) + '" aria-label="Quitar ' + esc(x.nombre) + '">Quitar</button></div><div class="sub">' + esc([x.estante, x.lote ? 'Lote ' + x.lote : 'Sin lote', x.caducidad ? 'cad. ' + fechaDMA(x.caducidad) : ''].filter(Boolean).join(' · ')) + '</div><div>' + esc(dePiezas(x)) + '</div><div class="sub">' + esc(fechaHora(x.fecha)) + (x.quien ? ' · ' + esc(x.quien) : '') + '</div></li>';
+      }).join('') : '<li class="sub">Todavía no hay nada contado.</li>';
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-quitar]'), function (b) {
+        b.onclick = function () { enviando(b, true, '…'); llamar('quitarParteConteo', { id: b.dataset.quitar }).then(cargar).catch(function (e) { enviando(b, false); avisarError(e); }); };
+      });
+    }
+    function pintarPend() {
+      var n = partesEnCola(st.cp).length;
+      document.getElementById('cpPend').innerHTML = n ? '<div class="nota-caja">' + (n === 1 ? '1 renglón' : n + ' renglones') + ' en el teléfono, por enviar. Se necesitan enviados para terminar.</div>' : '';
+    }
+    function cargar() {
+      pintarPend();
+      return alInstante('verConteo', { id: st.cp }, cajaDe('cpPartes', gen), function (r) { datos = r; pintarPartes(); }, function (e) { document.getElementById('cpPartes').innerHTML = '<li class="error-txt">' + esc(errorTexto(e)) + '</li>'; });
+    }
+    document.getElementById('cpCancelar').onclick = function () {
+      confirmar('¿Cancelar este conteo?', '<p>Se descarta lo contado. Las existencias se quedan como están.</p>', 'Cancelar conteo', function (b) {
+        enviando(b, true);
+        llamar('cancelarConteo', { id: st.cp }).then(function () { avisar('Conteo cancelado. Nada cambió.'); cerrarVentana(false, function () { regresar('conteo'); }); }).catch(function (e) { enviando(b, false); avisarError(e); });
+      }, true);
+    };
+    document.getElementById('cpTerminar').onclick = function () {
+      var b = this;
+      if (partesEnCola(st.cp).length) return avisar('Falta enviar lo que contaste sin señal. Espera a que se envíe.', true);
+      enviando(b, true, 'Revisando…');
+      llamar('verConteo', { id: st.cp }).then(function (r) {
+        enviando(b, false);
+        if (!vigente(gen)) return;
+        datos = r; pintarPartes();
+        if (!r.juntos.length) return avisar('Todavía no hay nada contado.', true);
+        revisarConteo(r);
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    };
+    /** Antes de cambiar existencias: qué cambia, qué se movió mientras se contaba y qué falta por contar. */
+    function revisarConteo(r) {
+      var cambian = r.juntos.filter(function (g) { return g.queda_f !== g.hay_f || g.queda_nf !== g.hay_nf; }), revueltos = r.juntos.filter(function (g) { return g.revuelto; });
+      function celda(hay, queda) { return queda === hay ? String(hay) : hay + ' → <b>' + queda + '</b> <span class="sub">(' + conSigno(queda - hay) + ')</span>'; }
+      ventana({ titulo: 'Terminar conteo', html: '<p><strong>' + cuantas(cambian.length, 'lote') + '</strong> ' + (cambian.length === 1 ? 'cambia' : 'cambian') + ' de ' + r.juntos.length + ' contados en ' + esc(r.ubicacion) + '.</p>' +
+        (revueltos.length ? '<div class="nota-caja aviso-fuerte">Se vendieron o movieron mientras los contabas en varios estantes: ' + esc(revueltos.map(function (g) { return g.nombre; }).join(', ')) + '. Conviene quitarlos y volver a contarlos.</div>' : '') +
+        (cambian.length ? '<div class="tabla-scroll"><table class="antes-despues"><tr><th>Producto</th><th>Facturado</th><th>No facturado</th></tr>' + cambian.slice(0, 200).map(function (g) {
+          return '<tr class="cambia"><td>' + esc(g.nombre) + '<div class="sub">' + esc([g.lote ? 'Lote ' + g.lote : 'Sin lote', g.estantes.join(', '), g.mov ? 'ya descuenta lo movido después' : ''].filter(Boolean).join(' · ')) + '</div></td><td>' + celda(g.hay_f, g.queda_f) + '</td><td>' + celda(g.hay_nf, g.queda_nf) + '</td></tr>';
+        }).join('') + '</table></div>' : '<p>Todo coincide: no cambia nada.</p>') +
+        (r.sin_contar_n ? '<details><summary>' + cuantas(r.sin_contar_n, 'lote') + ' de estos productos sin contar</summary><p class="sub">Se quedan como están. Si ya no existen, cuéntalos en 0.</p><ul class="lista">' + r.sin_contar.map(function (x) { return '<li>' + esc(x.nombre) + ' · lote ' + esc(x.lote) + ': ' + (x.F + x.NF) + ' piezas</li>'; }).join('') + '</ul></details>' : '') +
+        '<div class="fila botones"><button type="button" class="btn sec" id="ctNo">Seguir contando</button><button type="button" class="btn" id="ctSi">Terminar y guardar</button></div>' });
+      document.getElementById('ctNo').onclick = function () { cerrarVentana(); };
+      document.getElementById('ctSi').onclick = function () {
+        var b = this, van = 0, total = r.juntos.length, cambiaron = 0;
+        enviando(b, true, 'Guardando…');
+        (function sigue(otra) {
+          var d = { id: st.cp }; if (otra) d.sigue = true;
+          llamar('terminarConteo', d).then(function (x) {
+            van += x.revisados; cambiaron += x.cambiaron;
+            if (x.faltan) { if (b.isConnected) b.textContent = 'Guardando ' + van + ' de ' + total + '…'; return sigue(true); }
+            cargarExistencias(true).catch(function () {});
+            avisar('Conteo terminado: ' + (cambiaron ? cuantas(cambiaron, 'lote') + (cambiaron === 1 ? ' cambió.' : ' cambiaron.') : 'todo coincidía.'));
+            cerrarVentana(false, function () { regresar('conteo'); });
+          }).catch(function (e) { enviando(b, false); avisar(errorTexto(e) + (van ? ' Ya se guardaron ' + van + ' de ' + total + '; vuelve a tocar "Terminar" para seguir.' : ''), true); });
+        })(false);
+      };
+    }
+    estado.repintar = null;
+    cargar();
+    cargarExistencias(false).catch(function () {});
+  }
+
   function vistaConteo(st) {
     st = st || {};
     var gen = estado.gen;
+    if (st.partes) return vistaConteoPartes(st);
     var registrar = puedeP('registrar_conteo', 'EDITAR');
-    $vista.innerHTML = desdeAlmacen(st) + '<h2>Conteo físico</h2><p class="sub">Escribe lo que hay físicamente de un lote en una ubicación. El sistema guarda la diferencia como movimiento.</p>' +
+    $vista.innerHTML = desdeAlmacen(st) + '<h2>Conteo físico</h2>' + modoConteo(false) + '<p class="sub">Escribe lo que hay físicamente de un lote en una ubicación. El sistema guarda la diferencia como movimiento.</p>' +
       '<form id="fCon" class="panel">' +
       '<label>Ubicación</label><select name="ubicacion_id" required>' + opcionesUbicaciones(st.ub || '') + '</select>' +
       '<label for="conBus">Producto</label>' + buscador('conBus', 'conEsc', '') +
@@ -3396,7 +3717,7 @@
       '<label>Nota (opcional)</label><input name="nota" maxlength="200">' +
       '<button class="btn" type="submit">Guardar conteo</button></form>';
     var f = document.getElementById('fCon');
-    conectarDesdeAlmacen();
+    conectarDesdeAlmacen(); conectarModoConteo(st);
     function alElegir() { if (vigente(gen)) { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); document.getElementById('conNuevo').innerHTML = ''; } }
     document.getElementById('conProd').onchange = alElegir;
     f.querySelector('.cantidades').parentNode.oninput = function () { ajustarCantidades(f, 'con', productoPorId(document.getElementById('conProd').value)); };
@@ -3413,57 +3734,7 @@
       }
       caja.innerHTML = '<div class="nota-caja">Ningún producto tiene el código <b>' + esc(codigo) + '</b>.' +
         '<button class="btn" type="button" id="conRegistrar">Registrar producto</button></div>';
-      document.getElementById('conRegistrar').onclick = function () { formularioNuevo(codigo); };
-    }
-
-    function formularioNuevo(codigo) {
-      var sn = [{ valor: 'SI', texto: 'Sí' }, { valor: 'NO', texto: 'No' }];
-      // Va fuera del formulario del conteo (no se puede meter un form dentro de otro).
-      var caja = document.getElementById('conNuevo');
-      caja.innerHTML = '<div class="nota-caja"><h3>Registrar producto</h3>' +
-        '<label>Código de barras</label><input id="cnCodigo" value="' + esc(codigoParaGuardar(codigo)) + '" readonly>' +
-        '<label for="cnTipo">Ese código es de</label><select id="cnTipo"><option value="PIEZA">Una pieza</option><option value="CAJA">Una caja</option></select>' +
-        '<label for="cnNombre">Nombre</label><input id="cnNombre" maxlength="120">' +
-        '<label for="cnCategoria">Categoría</label><select id="cnCategoria">' + opcionesCategoria('') + '</select>' +
-        '<div id="cnClave" class="clave-auto"></div>' +
-        '<label for="cnPres">' + esc(TEXTO_PRESENTACION) + ' (opcional)</label><input id="cnPres" maxlength="80" placeholder="Ej.: caja con 100 piezas">' +
-        '<div class="fila"><div><label for="cnUnidad">Unidad</label><select id="cnUnidad">' + opcionesUnidad('pieza') + '</select></div>' +
-        '<div><label for="cnPiezas">Piezas por caja</label><input id="cnPiezas" type="number" min="1" step="1" inputmode="numeric" value="1"></div></div>' +
-        '<div class="fila">' +
-        '<div><label for="cnLote">Lleva lote y caducidad</label><select id="cnLote">' + opciones(sn, 'SI') + '</select></div></div>' +
-        '<div class="fila"><div><label for="cnIva">IVA</label><select id="cnIva">' + opcionesIva('', '') + '</select></div>' +
-        '<div><label for="cnControlado">Medicamento controlado</label><select id="cnControlado">' + opciones([{ valor: '', texto: 'No' }, { valor: 'SI', texto: 'Sí' }], '') + '</select></div></div>' +
-        '<button class="btn" type="button" id="cnGuardar">Guardar y volver al conteo</button>' +
-        '<button class="btn sec" type="button" id="cnCancelar">Cancelar</button></div>';
-      document.getElementById('cnNombre').focus();
-      function clave() { document.getElementById('cnClave').textContent = 'Clave que se genera: ' + claveSiguiente(abrevCategoria(document.getElementById('cnCategoria').value)) + '.'; }
-      document.getElementById('cnCategoria').onchange = function () { clave(); var s = document.getElementById('cnIva'); s.innerHTML = opcionesIva(s.value, this.value); };
-      clave();
-      document.getElementById('cnCancelar').onclick = function () { caja.innerHTML = ''; };
-      document.getElementById('cnGuardar').onclick = function () {
-        var nombre = document.getElementById('cnNombre').value.trim();
-        if (!nombre) return avisar('Escribe el nombre del producto.', true);
-        var b = this;
-        var tipoCod = document.getElementById('cnTipo').value;
-        if (tipoCod === 'CAJA' && !(Number(document.getElementById('cnPiezas').value) > 1)) return avisar('Escribe cuántas piezas trae la caja.', true);
-        enviando(b, true);
-        llamar('registrarProductoConteo', {
-          codigo_barras: codigoParaGuardar(codigo), tipo_codigo: tipoCod, nombre: nombre, presentacion: document.getElementById('cnPres').value.trim(),
-          categoria: document.getElementById('cnCategoria').value, unidad: document.getElementById('cnUnidad').value,
-          piezas_caja: document.getElementById('cnPiezas').value, requiere_lote: document.getElementById('cnLote').value,
-          iva: document.getElementById('cnIva').value, controlado: document.getElementById('cnControlado').value
-        }).then(function (p) {
-          if (!vigente(gen)) return;
-          estado.productos.push(p);
-          estado.productos.sort(function (a, c) { return a.nombre.localeCompare(c.nombre); });
-          var sel = document.getElementById('conProd');
-          sel.innerHTML = opcionesProductos(p.id);
-          sel.value = p.id;
-          document.getElementById('conBus').value = '';
-          alElegir();
-          avisar('Producto registrado: ' + p.nombre + '. Sigue con el conteo.');
-        }).catch(function (e) { enviando(b, false); avisarError(e); });
-      };
+      document.getElementById('conRegistrar').onclick = function () { formularioNuevo(codigo, gen, alElegir); };
     }
 
     // v7: con permiso de productos, un código nuevo abre "Producto nuevo" / "Ligar a uno existente";
@@ -3593,7 +3864,12 @@
       if (!t) return '';
       if (/exento/i.test(at(t, 'TipoFactor'))) return 'EXENTO';
       var n = Number(at(t, 'TasaOCuota'));
-      return at(t, 'TasaOCuota') === '' ? '' : (Math.abs(n - 0.16) < 0.0001 ? '16' : (n === 0 ? '0' : ''));
+      return at(t, 'TasaOCuota') === '' ? '' : (Math.abs(n - 0.16) < 0.0001 ? '16' : (Math.abs(n - 0.08) < 0.0001 ? '8' : (n === 0 ? '0' : '')));
+    }
+    /** v15: lo que se paga por unidad, ya con el descuento del concepto (sin IVA). */
+    function valorDe(c) {
+      var v = Number(at(c, 'ValorUnitario')) || 0, n = Number(at(c, 'Cantidad')) || 0, d = Number(at(c, 'Descuento')) || 0;
+      return d > 0 && n > 0 && d < v * n ? (v * n - d) / n : v;
     }
     return {
       uuid: at(tfd, 'UUID').toUpperCase(),
@@ -3608,7 +3884,7 @@
         return {
           noid: at(c, 'NoIdentificacion'), cantidad: Number(at(c, 'Cantidad')) || 0,
           clave_unidad: at(c, 'ClaveUnidad').toUpperCase(), unidad: at(c, 'Unidad'),
-          descripcion: at(c, 'Descripcion'), valor: Number(at(c, 'ValorUnitario')) || 0, iva: ivaDe(c)
+          descripcion: at(c, 'Descripcion'), valor: valorDe(c), iva: ivaDe(c)
         };
       })
     };
@@ -3619,11 +3895,43 @@
     var p = c.noid ? productoPorCodigo(c.noid) : null;
     if (p && p.activo === 'SI') return { producto_id: p.id, sugeridos: [] };
     var palabras = B.normalizar(c.descripcion).split(' ').filter(function (w) { return w.length > 1 && !/\d/.test(w); });
-    var sug = [];
-    for (var n = Math.min(3, palabras.length); n >= 1 && !sug.length; n--) {
-      sug = buscarProductos(palabras.slice(0, n).join(' ')).filter(function (x) { return x.activo === 'SI'; }).slice(0, 3);
+    var sug = [], mias = medidasDe(c.descripcion);
+    for (var n = Math.min(3, palabras.length); n >= 1; n--) {
+      buscarProductos(palabras.slice(0, n).join(' ')).slice(0, 60).forEach(function (x) {
+        if (x.activo === 'SI' && !sug.some(function (y) { return y.p === x; })) sug.push({ p: x, n: n, m: parecidoMedidas(mias, medidasDe([x.nombre, x.presentacion, x.concentracion].join(' '))), i: sug.length });
+      });
     }
-    return { producto_id: '', sugeridos: sug.map(function (x) { return x.id; }) };
+    // v15: primero los de la misma medida (3 ml, 25G, 16 mm…); los de otra medida, al final.
+    sug.sort(function (a, b) { return b.m - a.m || b.n - a.n || a.i - b.i; });
+    var iguales = sug.filter(function (x) { return x.m > 0; });
+    return { producto_id: '', sugeridos: (iguales.length ? iguales : sug).slice(0, 3).map(function (x) { return x.p.id; }) };
+  }
+
+  /** v15: medidas escritas en un texto: '3ML 25Gx16MM' → { ml: [3], g: [25], mm: [16] }. */
+  function medidasDe(txt) {
+    var r = {}, m, re = /(\d+(?:[.,]\d+)?)\s*(ml|mcg|mg|mm|cm|kg|gr|g|lts?|l|fr|ui|%)(?![a-wyz])/g;
+    txt = String(txt || '').toLowerCase().replace(/,(?=\d)/g, '.');
+    while ((m = re.exec(txt))) {
+      var u = { gr: 'g', lt: 'l', lts: 'l' }[m[2]] || m[2], n = Number(m[1]);
+      if (u === 'l') { u = 'ml'; n = n * 1000; }
+      if (u === 'cm') { u = 'mm'; n = n * 10; }
+      (r[u] = r[u] || []).push(n);
+    }
+    return r;
+  }
+  /** Medidas iguales menos medidas distintas de la misma unidad. */
+  function parecidoMedidas(a, b) {
+    var n = 0;
+    Object.keys(a).forEach(function (u) { if (b[u]) n += a[u].some(function (x) { return b[u].indexOf(x) >= 0; }) ? 1 : -2; });
+    return n;
+  }
+  /** v15: "C/100", "c/ 50 pzas", "caja con 25": piezas por caja que sugiere la descripción (0 si no lo dice). */
+  function piezasEnTexto(txt) {
+    txt = String(txt || '');
+    var m = /(?:\bc\s*\/\s*|\bcaja\s+(?:con|de|c\/)\s*)(\d{1,4})(?!\s*(?:ml|mg|mcg|mm|cm|gr?\b|kg|%|\d|[.,]\d|x\s*\d))/i.exec(txt) ||
+      /\bcon\s+(\d{1,4})\s*(?:pzas?|pz|piezas?|tabs?|tabletas|c[aá]psulas|[aá]mpolletas|sobres)\b/i.exec(txt);
+    var n = m ? Number(m[1]) : 0;
+    return n > 1 ? n : 0;
   }
 
   function lineaDeConcepto(c) {
@@ -3636,25 +3944,37 @@
       producto_id: lig.producto_id, sugeridos: lig.sugeridos, descripcion: c.descripcion.slice(0, 200), noid: c.noid,
       lote: lc.lote.slice(0, 40), caducidad: lc.caducidad, cajas: enCaja ? n : 0, piezas: enCaja ? 0 : n, decimal: c.cantidad !== Math.round(c.cantidad),
       valor: c.valor, porCaja: enCaja, t: 0, iva: c.iva || '',
+      // v15: piezas por caja que contesta la persona (0: falta) y las que sugiere la descripción.
+      pc: 0, pcTexto: piezasEnTexto(c.descripcion),
       // v11: lo que dice la factura (para el cotejo con lo que llega) y la clave del concepto (para recordar qué producto es).
       fCajas: enCaja ? n : 0, fPiezas: enCaja ? 0 : n, concepto: (c.noid || c.descripcion || '').slice(0, 200)
     };
   }
 
+  /** v15: piezas por caja del renglón: las del catálogo o, si el producto se lleva por pieza, las que dijo la persona. */
+  function pcLinea(l) {
+    var p = productoPorId(l.producto_id), pc = Number(p && p.piezas_caja) || 1;
+    return pc > 1 ? pc : Math.max(1, Number(l.pc) || 1);
+  }
+  /** La factura viene por caja y todavía no se sabe cuántas piezas trae. */
+  function faltaPc(l) {
+    var p = productoPorId(l.producto_id);
+    return !!l.porCaja && !(Number(p && p.piezas_caja) > 1) && !(Number(l.pc) > 0);
+  }
   /** Piezas de un renglón: cajas × piezas por caja + piezas sueltas. */
-  function piezasLinea(l) {
-    var p = productoPorId(l.producto_id);
-    var pc = Math.max(1, Number(p && p.piezas_caja) || 1);
-    return (Number(l.cajas) || 0) * pc + (Number(l.piezas) || 0);
-  }
+  function piezasLinea(l) { return (Number(l.cajas) || 0) * pcLinea(l) + (Number(l.piezas) || 0); }
+  /** Piezas que dice la factura en ese renglón. */
+  function piezasFactura(l) { return piezasLinea({ producto_id: l.producto_id, pc: l.pc, cajas: l.fCajas, piezas: l.fPiezas }); }
 
-  /** Costo por pieza (lo que dice la factura entre piezas por caja si vino en caja). */
-  function costoPieza(l) {
-    var p = productoPorId(l.producto_id);
-    var pc = Number(p && p.piezas_caja) || 1;
-    if (!l.valor) return 0;
-    return Math.round((l.porCaja && pc > 1 ? l.valor / pc : l.valor) * 10000) / 10000;
+  /** Costo por pieza de la factura, sin IVA (entre piezas por caja si vino en caja). */
+  function costoSinIva(l) { return l.valor ? Math.round((l.porCaja ? l.valor / pcLinea(l) : l.valor) * 10000) / 10000 : 0; }
+  /** v15: tasa del renglón: la de la factura o, si no la dice, la del producto. */
+  function tasaLinea(l) {
+    var p = productoPorId(l.producto_id), t = l.iva || (p ? p.iva || ivaDeCategoria(p.categoria) : '');
+    return { '16': 0.16, '8': 0.08 }[t] || 0;
   }
+  /** v15: costo por pieza con IVA: lo que se paga, para compararlo con el precio de venta (que ya lo incluye). */
+  function costoPieza(l) { return Math.round((l.porCaja ? (l.valor || 0) / pcLinea(l) : (l.valor || 0)) * (1 + tasaLinea(l)) * 10000) / 10000; }
 
   function vistaEntradas(st) {
     st = st || {};
@@ -3741,43 +4061,43 @@
       if (!entrada.lineas.length) { ul.innerHTML = '<li class="sub">Sin productos todavía. Carga una factura o agrega productos a mano.</li>'; pintarTotal(); return; }
       ul.innerHTML = entrada.lineas.map(function (l, i) {
         var p = productoPorId(l.producto_id);
-        var pc = Number(p && p.piezas_caja) || 1;
-        // Un producto que no se maneja por caja: las cajas de la factura cuentan como piezas.
-        if (p && pc <= 1 && Number(l.cajas)) { l.piezas = (Number(l.piezas) || 0) + Number(l.cajas); l.cajas = 0; }
-        var cantidades = pc > 1
-          ? '<div class="fila"><div><label>Cajas de ' + pc + '</label><input data-i="' + i + '" data-campo="cajas" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(l.cajas) || '') + '"></div>' +
+        var pc = pcLinea(l), sinPc = faltaPc(l), enCajas = l.porCaja || pc > 1;
+        var cantidades = enCajas
+          ? '<div class="fila"><div><label>' + (sinPc || pc < 2 ? 'Cajas' : 'Cajas de ' + pc) + '</label><input data-i="' + i + '" data-campo="cajas" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(l.cajas) || '') + '"></div>' +
             '<div><label>Piezas sueltas</label><input data-i="' + i + '" data-campo="piezas" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(l.piezas) || '') + '"></div></div>'
           : '<div class="fila"><div><label>Piezas</label><input data-i="' + i + '" data-campo="piezas" type="number" min="0" step="1" inputmode="numeric" value="' + esc(Number(l.piezas) || '') + '"></div><div></div></div>';
         var sinLote = p && p.requiere_lote === 'SI' && !String(l.lote || '').trim();
         var sug = !p && l.sugeridos && l.sugeridos.length ? '<div class="sub">¿Es alguno de estos? ' + l.sugeridos.map(function (id) {
           var s = productoPorId(id);
-          return s ? '<button type="button" class="enlace" data-i="' + i + '" data-usar="' + esc(id) + '">' + esc(s.nombre) + '</button>' : '';
-        }).join(' · ') + '</div>' : '';
-        var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+          return s ? '<button type="button" class="btn-chico" data-i="' + i + '" data-usar="' + esc(id) + '">' + esc(s.nombre) + (s.presentacion ? ' <span class="sub">' + esc(s.presentacion) + '</span>' : '') + '</button>' : '';
+        }).join(' ') + '</div>' : '';
+        var elegido = p ? '<div class="producto-elegido"><strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + ' <span class="sub">' + esc(p.sku) + '</span> <button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">Cambiar</button></div>'
+          // v15: sin producto se dice por qué y se puede dar de alta ahí mismo.
+          : '<div class="sin-producto"><p>' + (l.noid ? 'Código leído, no está en tu catálogo: <b>' + esc(l.noid) + '</b>' : 'Falta elegir el producto. La factura no trae su código.') + '</p><div class="acciones">' +
+            (altaProductos ? '<button type="button" class="btn-chico lleno" data-i="' + i + '" data-alta="1">Agregar producto nuevo</button>' : '') + '<button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">Elegir uno del catálogo</button></div></div>';
+        var fac = esDeFactura(l) ? piezasFactura(l) : 0;
         var ped = pedidoDe(l, i);
         var llego = piezasLinea(l);
         var cuadra = fac || ped ? (fac ? llego === fac : true) && (ped ? ped === (fac || llego) : true) : null;
-        var cot = fac || ped ? '<div class="cotejo ' + (cuadra ? 'cuadra' : 'no-cuadra') + '" id="enCot' + i + '">' + (fac ? 'Factura: <b>' + fac + '</b> piezas' : '') + (ped ? (fac ? ' · ' : '') + 'Pedido: <b>' + ped + '</b>' : '') +
-          (entrada.despues ? '' : ' · Llegó: <b>' + llego + '</b> ' + (cuadra ? '✓' : '✗')) + '</div>' : '';
+        var cot = fac || ped ? '<div class="cotejo ' + (cuadra ? 'cuadra' : 'no-cuadra') + '" id="enCot' + i + '">' + textoCotejo(l, fac, ped, llego, cuadra) + '</div>' : '';
+        cot = preguntaCaja(l, p, i) + cot;
         if (entrada.despues) {
           return '<li class="renglon' + (p ? '' : ' falta') + '" data-renglon="' + i + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong></div>' +
             (l.descripcion ? '<div class="sub">Factura: ' + esc(l.descripcion) + (l.noid ? ' (' + esc(l.noid) + ')' : '') + '</div>' : '') +
-            '<div class="producto-elegido">' + (p ? '<strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + ' <span class="sub">' + esc(p.sku) + '</span>' : '<b class="error-txt">Falta elegir el producto</b>') +
-            ' <button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">' + (p ? 'Cambiar' : 'Elegir producto') + '</button></div>' + sug + cot + avisoIva(l, p, i) + '</li>';
+            elegido + sug + cot + avisoIva(l, p, i) + '</li>';
         }
         return '<li class="renglon' + (p ? '' : ' falta') + (i === entrada.ultimo ? ' reciente' : '') + (cuadra === false ? ' no-cuadra' : (cuadra ? ' cuadra' : '')) + '" data-renglon="' + i + '"><div class="mov-cab"><strong>Renglón ' + (i + 1) + '</strong>' +
           '<span>' + (p ? '<button type="button" class="enlace" data-i="' + i + '" data-otro="1">Otro lote</button> · ' : '') +
           '<button type="button" class="enlace" data-i="' + i + '" data-quitar="1" aria-label="Quitar renglón ' + (i + 1) + '">Quitar</button></span></div>' +
           (l.descripcion ? '<div class="sub">Factura: ' + esc(l.descripcion) + (l.noid ? ' (' + esc(l.noid) + ')' : '') + '</div>' : '') +
-          '<div class="producto-elegido">' + (p ? '<strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + ' <span class="sub">' + esc(p.sku) + '</span>' : '<b class="error-txt">Falta elegir el producto</b>') +
-          ' <button type="button" class="btn-chico" data-i="' + i + '" data-elegir="1">' + (p ? 'Cambiar' : 'Elegir producto') + '</button></div>' + sug +
+          elegido + sug +
           '<div class="fila"><div><label>Lote</label><input data-i="' + i + '" data-campo="lote" maxlength="40" value="' + esc(l.lote) + '" placeholder="' + (p && p.requiere_lote === 'NO' ? 'No lleva' : 'Opcional') + '"></div>' +
           '<div><label>Caducidad</label><input data-i="' + i + '" data-campo="caducidad" type="date" value="' + esc(l.caducidad) + '"></div></div>' +
           '<div class="sub" id="enSinLote' + i + '">' + (sinLote ? 'Sin lote: se guarda igual y queda en "Por revisar" para ponérselo después.' : '') + '</div>' +
           cantidades +
           '<div class="sub" id="enPz' + i + '">' + (pc > 1 ? '= ' + piezasLinea(l) + ' piezas' : '') + '</div>' + cot +
           (l.decimal ? '<div class="sub error-txt">La factura trae una cantidad con decimales; revisa la cantidad.</div>' : '') +
-          (verCostos && l.valor ? '<div class="sub">Costo en factura: ' + esc(dinero(costoPieza(l))) + ' por pieza</div>' : '') + avisoIva(l, p, i) + '</li>';
+          (verCostos && l.valor ? '<div class="sub">Costo por ' + (sinPc ? 'caja' : 'pieza') + ', con IVA: <b>' + esc(dinero(costoPieza(l))) + '</b>' + (tasaLinea(l) ? ' (' + esc(dinero(costoSinIva(l))) + ' más IVA)' : '') + '</div>' : '') + avisoIva(l, p, i) + '</li>';
       }).join('');
       Array.prototype.forEach.call(ul.querySelectorAll('[data-campo]'), function (el) {
         el.oninput = el.onchange = function () {
@@ -3790,7 +4110,7 @@
           l.t = Date.now(); entrada.ultimo = i;
           var pz = document.getElementById('enPz' + i);
           var p = productoPorId(l.producto_id);
-          if (pz) pz.textContent = p && Number(p.piezas_caja) > 1 ? '= ' + piezasLinea(l) + ' piezas' : '';
+          if (pz) pz.textContent = pcLinea(l) > 1 ? '= ' + piezasLinea(l) + ' piezas' : '';
           var sl = document.getElementById('enSinLote' + i);
           if (sl && el.dataset.campo === 'lote') sl.textContent = p && p.requiere_lote === 'SI' && !String(l.lote || '').trim() ? 'Sin lote: se guarda igual y queda en "Por revisar" para ponérselo después.' : '';
           if (numero) pintarCotejo(i);
@@ -3804,7 +4124,7 @@
       Array.prototype.forEach.call(ul.querySelectorAll('[data-otro]'), function (b) {
         b.onclick = function () {
           var i = Number(b.dataset.i), l = entrada.lineas[i];
-          entrada.lineas.splice(i + 1, 0, { producto_id: l.producto_id, sugeridos: [], descripcion: l.descripcion, noid: l.noid, lote: '', caducidad: '', cajas: 0, piezas: 0, valor: l.valor, porCaja: l.porCaja, t: Date.now() });
+          entrada.lineas.splice(i + 1, 0, { producto_id: l.producto_id, sugeridos: [], descripcion: l.descripcion, noid: l.noid, lote: '', caducidad: '', cajas: 0, piezas: 0, valor: l.valor, porCaja: l.porCaja, pc: l.pc, pcTexto: l.pcTexto, iva: l.iva, ivaOk: l.ivaOk, t: Date.now() });
           entrada.ultimo = i + 1;
           pintarLineas();
           var campoLote = ul.querySelector('li[data-renglon="' + (i + 1) + '"] [data-campo=lote]');
@@ -3817,14 +4137,49 @@
       Array.prototype.forEach.call(ul.querySelectorAll('[data-elegir]'), function (b) {
         b.onclick = function () { elegirProducto(Number(b.dataset.i)); };
       });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-alta]'), function (b) { b.onclick = function () { altaDesdeLinea(Number(b.dataset.i), ''); }; });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-pc]'), function (b) {
+        b.onclick = function () {
+          var l = entrada.lineas[Number(b.dataset.i)], n = Math.floor(Number(b.dataset.pc === 'otra' ? (document.getElementById('enPc' + b.dataset.i) || {}).value : b.dataset.pc) || 0);
+          if (!(n >= 1 && n <= 10000)) return avisar('Escribe cuántas piezas trae cada caja.', true);
+          l.pc = n; pintarLineas();
+        };
+      });
+      Array.prototype.forEach.call(ul.querySelectorAll('[data-escaja]'), function (b) {
+        b.onclick = function () {
+          var l = entrada.lineas[Number(b.dataset.i)];
+          l.pcDicho = true;
+          if (b.dataset.escaja === 'si') { l.porCaja = true; l.pc = l.pcTexto; l.fCajas = l.fPiezas; l.fPiezas = 0; l.cajas = l.piezas; l.piezas = 0; }
+          pintarLineas();
+        };
+      });
       Array.prototype.forEach.call(ul.querySelectorAll('[data-ivasi]'), function (b) { b.onclick = function () { cambiarIva(Number(b.dataset.i), b); }; });
       Array.prototype.forEach.call(ul.querySelectorAll('[data-ivano]'), function (b) { b.onclick = function () { entrada.lineas[Number(b.dataset.i)].ivaOk = true; pintarLineas(); }; });
       pintarTotal();
     }
 
+    /** v15: "Factura: 2 cajas (200 piezas) · Llegó: 200 ✓". */
+    function textoCotejo(l, fac, ped, llego, cuadra) {
+      var enCaja = Number(l.fCajas) > 0, sin = faltaPc(l);
+      return (fac ? 'Factura: <b>' + (enCaja ? cuantas(l.fCajas, 'caja') + '</b>' + (sin ? '' : ' (' + cuantas(fac, 'pieza') + ')') : cuantas(fac, 'pieza') + '</b>') : '') + (ped ? (fac ? ' · ' : '') + 'Pedido: <b>' + ped + '</b>' : '') +
+        (entrada.despues ? '' : ' · Llegó: <b>' + (sin ? cuantas(Number(l.cajas) || 0, 'caja') : llego) + '</b> ' + (cuadra ? '✓' : '✗'));
+    }
+    /** v15: cuando la factura viene por caja, o dice "C/100", se pregunta; nunca se supone. */
+    function preguntaCaja(l, p, i) {
+      if (!l.concepto) return '';
+      var pcCat = Number(p && p.piezas_caja) || 1, d = ' data-i="' + i + '"';
+      if (faltaPc(l)) return '<div class="nota-caja">La factura viene por caja. <b>¿Cuántas piezas trae cada caja?</b><div class="acciones">' +
+        (l.pcTexto ? '<button type="button" class="btn-chico lleno"' + d + ' data-pc="' + l.pcTexto + '">' + l.pcTexto + ' (dice la factura)</button>' : '') +
+        '<button type="button" class="btn-chico"' + d + ' data-pc="1">Se maneja entera, como 1</button></div>' +
+        '<div class="con-boton"><input id="enPc' + i + '" type="number" min="1" step="1" inputmode="numeric" placeholder="Otra cantidad" aria-label="Piezas por caja del renglón ' + (i + 1) + '"><button type="button" class="btn-chico"' + d + ' data-pc="otra">Usar</button></div></div>';
+      if (!l.porCaja && l.pcTexto && !l.pcDicho && Number(l.fPiezas) > 0) return '<div class="nota-caja">La factura dice "C/' + l.pcTexto + '". <b>¿' + (Number(l.fPiezas) === 1 ? 'Es 1 caja' : 'Son ' + l.fPiezas + ' cajas') + ' de ' + (pcCat > 1 ? pcCat : l.pcTexto) + '?</b><div class="acciones"><button type="button" class="btn-chico lleno"' + d + ' data-escaja="si">Sí</button><button type="button" class="btn-chico"' + d + ' data-escaja="no">No, ' + (Number(l.fPiezas) === 1 ? 'es 1 pieza' : 'son ' + l.fPiezas + ' piezas') + '</button></div></div>';
+      if (l.porCaja && pcCat > 1 && l.pcTexto && l.pcTexto !== pcCat) return '<div class="nota-caja">La factura dice "C/' + l.pcTexto + '" y en tu catálogo la caja es de ' + pcCat + '. Se cuentan ' + pcCat + ' por caja: revisa que sea el mismo producto.</div>';
+      return '';
+    }
+
     /** v14: el IVA de la factura no es el que tiene el producto en JEA: se avisa y, con permiso, se cambia con un toque. */
     function avisoIva(l, p, i) {
-      if (!p || !l.iva || l.ivaOk) return '';
+      if (!p || !l.iva || l.iva === '8' || l.ivaOk) return '';
       var mio = p.iva || ivaDeCategoria(p.categoria);
       if (mio === l.iva) return '';
       return '<div class="nota-caja">El proveedor lo facturó con IVA ' + esc(textoIva(l.iva)) + ' y en JEA está en ' + esc(textoIva(mio)) + (p.iva ? '' : ' (por su categoría)') + '. ' +
@@ -3853,11 +4208,11 @@
     function pintarCotejo(i) {
       var l = entrada.lineas[i], el = document.getElementById('enCot' + i), li = document.querySelector('#enLineas li[data-renglon="' + i + '"]');
       if (!l || !el) return;
-      var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+      var fac = esDeFactura(l) ? piezasFactura(l) : 0;
       var ped = pedidoDe(l, i), llego = piezasLinea(l);
       var cuadra = (fac ? llego === fac : true) && (ped ? ped === (fac || llego) : true);
       el.className = 'cotejo ' + (cuadra ? 'cuadra' : 'no-cuadra');
-      el.innerHTML = (fac ? 'Factura: <b>' + fac + '</b> piezas' : '') + (ped ? (fac ? ' · ' : '') + 'Pedido: <b>' + ped + '</b>' : '') + ' · Llegó: <b>' + llego + '</b> ' + (cuadra ? '✓' : '✗');
+      el.innerHTML = textoCotejo(l, fac, ped, llego, cuadra);
       if (li) { li.classList.toggle('cuadra', cuadra); li.classList.toggle('no-cuadra', !cuadra); }
     }
 
@@ -3921,7 +4276,7 @@
       var l = entrada.lineas[i];
       if (!l) return;
       formProducto('', {
-        inicial: { nombre: l.descripcion ? l.descripcion.replace(/\bLOTE?\b.*$/i, '').trim().slice(0, 120) : '', sku: (l.noid || '').slice(0, 40), codigo_barras: codigo || (B.esCodigo(l.noid) ? l.noid : ''), iva: l.iva || '' },
+        inicial: { nombre: l.descripcion ? l.descripcion.replace(/\bLOTE?\b.*$/i, '').trim().slice(0, 120) : '', sku: (l.noid || '').slice(0, 40), codigo_barras: codigo || (B.esCodigo(l.noid) ? l.noid : ''), iva: l.iva === '8' ? '' : l.iva || '', piezas_caja: l.porCaja && l.pc > 1 ? l.pc : '', costo: verCostos && l.valor && !faltaPc(l) ? costoPieza(l) : '' },
         alGuardar: function (p) { if (p && p.id && entrada.lineas[i]) usarProducto(i, p.id); }
       });
     }
@@ -3985,7 +4340,7 @@
       l.t = Date.now();
       entrada.ultimo = i;
       pintarLineas();
-      var fac = esDeFactura(l) ? piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas }) : 0;
+      var fac = esDeFactura(l) ? piezasFactura(l) : 0;
       avisar(p.nombre + ': ' + piezasLinea(l) + (fac ? ' de ' + fac : '') + ' piezas en el renglón ' + (i + 1) + '.');
     }
     document.getElementById('enBus').oninput = function () {
@@ -4052,7 +4407,7 @@
       if (!caja) return;
       var n = entrada.xmlPend.length, libre = !entrada.factura && !entrada.lineas.length;
       caja.innerHTML = (n ? '<div class="nota-caja">' + (n === 1 ? 'Falta 1 factura' : 'Faltan ' + n + ' facturas') + ' por revisar: ' + esc(entrada.xmlPend.map(function (x) { return x.nombre; }).join(', ')) + '. ' + (libre ? '<button type="button" class="btn-chico" id="enSigue">Abrir la siguiente</button>' : 'Se abre al guardar esta.') + '</div>' : '') +
-        (entrada.adjuntos.length ? '<p class="sub">Se guardan junto a esta entrada:</p><ul class="lista adjuntos">' + entrada.adjuntos.map(function (x, i) { return '<li><span aria-hidden="true">' + (x.clase === 'PDF' ? '📄' : '🖼') + '</span> ' + esc(x.nombre) + '<button type="button" class="ventana-x" data-noadj="' + i + '" aria-label="Quitar ' + esc(x.nombre) + '">×</button></li>'; }).join('') + '</ul>' : '');
+        (entrada.adjuntos.length ? '<p class="sub">Se guardan junto a esta entrada:</p><ul class="lista adjuntos">' + entrada.adjuntos.map(function (x, i) { return '<li>' + ico(x.clase === 'PDF' ? 'facturar' : 'curacion') + ' ' + esc(x.nombre) + '<button type="button" class="ventana-x" data-noadj="' + i + '" aria-label="Quitar ' + esc(x.nombre) + '">×</button></li>'; }).join('') + '</ul>' : '');
       if (document.getElementById('enSigue')) document.getElementById('enSigue').onclick = siguienteXml;
       Array.prototype.forEach.call(caja.querySelectorAll('[data-noadj]'), function (b) { b.onclick = function () { entrada.adjuntos.splice(Number(b.dataset.noadj), 1); pintarArchivos(); }; });
     }
@@ -4103,6 +4458,7 @@
       for (var i = 0; i < entrada.lineas.length; i++) {
         var l = entrada.lineas[i], p = productoPorId(l.producto_id);
         if (!p) return avisar('Renglón ' + (i + 1) + ': falta elegir el producto.', true);
+        if (faltaPc(l)) return avisar('Renglón ' + (i + 1) + ': di cuántas piezas trae cada caja.', true);
         // v11: un renglón de la factura puede quedar en 0 (no llegó): cuenta en el cotejo.
         if (!piezasLinea(l) && !esDeFactura(l) && !entrada.despues) return avisar('Renglón ' + (i + 1) + ': falta la cantidad.', true);
       }
@@ -4112,8 +4468,9 @@
         var p = productoPorId(l.producto_id);
         var pc = Number(p.piezas_caja) || 1;
         var x = { producto_id: l.producto_id, lote: String(l.lote || '').trim(), caducidad: l.caducidad || '', cajas: pc > 1 ? Number(l.cajas) || 0 : 0,
-          piezas: (Number(l.piezas) || 0) + (pc > 1 ? 0 : Number(l.cajas) || 0), costo_unit: costoPieza(l), descripcion: l.descripcion || '' };
-        if (esDeFactura(l)) x.piezas_factura = piezasLinea({ producto_id: l.producto_id, cajas: l.fCajas, piezas: l.fPiezas });
+          piezas: pc > 1 ? Number(l.piezas) || 0 : piezasLinea(l), costo_unit: costoPieza(l), costo_con_iva: true, descripcion: l.descripcion || '' };
+        if (l.iva) x.iva_factura = l.iva;
+        if (esDeFactura(l)) x.piezas_factura = piezasFactura(l);
         var ped = pedidoDe(l, entrada.lineas.indexOf(l));
         if (ped) x.piezas_pedido = ped;
         if (l.concepto) x.concepto = l.concepto;
@@ -4215,7 +4572,7 @@
         var minNuevo = x.minimo_nuevo || {}, minAct = x.minimo_actual || {};
         var cambiaMin = minNuevo.pieza && (Number(minNuevo.pieza) !== Number(minAct.pieza) || Number(minNuevo.caja || 0) !== Number(minAct.caja || 0));
         return '<li><strong>' + esc(x.nombre) + '</strong> <span class="sub">' + esc(x.sku) + '</span>' +
-          '<div class="cant"><span>Catálogo: <b>' + esc(dinero(x.costo_catalogo)) + '</b></span><span>Factura: <b>' + esc(dinero(x.costo_factura)) + '</b></span></div>' +
+          '<div class="cant"><span>Catálogo: <b>' + esc(dinero(x.costo_catalogo)) + '</b>' + (x.con_iva === false ? ' (puede ser sin IVA)' : '') + '</span><span>Factura, con IVA: <b>' + esc(dinero(x.costo_factura)) + '</b></span></div>' +
           '<label class="casilla"><input type="checkbox" data-costo="' + i + '" checked> Actualizar el costo</label>' +
           (cambiaMin ? '<label class="casilla"><input type="checkbox" data-minimo="' + i + '" checked> Recalcular el mínimo: ' + esc(dinero(minAct.pieza)) + ' → <b>' + esc(dinero(minNuevo.pieza)) + '</b> por pieza' +
             (minNuevo.caja ? ' (' + esc(dinero(minAct.caja)) + ' → ' + esc(dinero(minNuevo.caja)) + ' por caja)' : '') + ' con ' + esc(x.margen) + ' % de margen</label>' : '') + '</li>';
@@ -4257,15 +4614,16 @@
 
   var SECCIONES_REVISAR = {
     // v13
-    autorizaciones: { titulo: 'Precios por autorizar', ayuda: 'Un vendedor está con el cliente y pide vender abajo del mínimo. Cuenta la primera respuesta.' },
+    autorizaciones: { titulo: 'Ventas por autorizar', ayuda: 'Un vendedor está con el cliente y pide vender abajo del mínimo o un medicamento controlado. Cuenta la primera respuesta.' },
     transferencias: { titulo: 'Transferencias por confirmar', ayuda: 'Revisa en el banco si llegó cada pago. Si no llegó, la deuda del cliente regresa.' },
     desfases: { titulo: 'Piezas que el vendedor traía y el sistema no', ayuda: 'Se vendieron sin factura para no perder la venta. Aclara de dónde salieron: con eso se descuentan del lugar correcto.' },
     lotes: { titulo: 'Lotes faltantes', ayuda: 'Piezas que entraron sin lote de un producto que lleva lote. Ponles su lote cuando lo tengas.' },
     incompletos: { titulo: 'Productos incompletos', ayuda: 'Productos activos a los que les falta un dato. Toca uno para completarlo.' },
     negativas: { titulo: 'Existencias negativas', ayuda: 'Quedaron abajo de cero (por algo enviado sin señal). Cuéntalos en Conteo para corregirlos.' },
-    caducados: { titulo: 'Lotes caducados', ayuda: 'Ya no se pueden vender ni surtir. Sepáralos y dalos de baja: salen de existencias y queda registrado quién y cuándo.' },
+    caducados: { titulo: 'Lotes caducados', ayuda: 'Ya no se pueden vender ni surtir. Sepáralos y dalos de baja: salen de existencias y queda registrado quién y cuándo.', ayudaVer: 'Ya no se pueden vender ni surtir. Los da de baja quien lleva el almacén.' },
     conteos: { titulo: 'Diferencias de conteo', ayuda: 'Conteos de los últimos 30 días que cambiaron la existencia.' },
     costos: { titulo: 'Costo de factura distinto', ayuda: 'El costo de la última factura no es el del catálogo.' },
+    costo_iva: { titulo: 'Costos por confirmar con IVA', ayuda: 'Se guardaron antes de esta versión en productos que llevan IVA. Di si el costo ya lo incluía: el mínimo y la ganancia se calculan con lo que se paga, con IVA.' },
     fotos: { titulo: 'Entradas por foto o PDF sin confirmar', ayuda: 'Entradas capturadas de una foto o PDF que falta confirmar.' },
     sugerido: { titulo: 'Precio sugerido con poca ganancia', ayuda: 'A precio sugerido la ganancia queda abajo del margen mínimo. Es solo un aviso: no limita el precio.' },
     ventas: { titulo: 'Ventas sin señal por revisar', ayuda: 'Ventas hechas sin señal que se registraron, pero con algo que revisar (faltó existencia, precio abajo del mínimo, crédito o existencia mínima).' },
@@ -4286,6 +4644,8 @@
     var editar = puedeP('revisar', 'EDITAR');
     var editarProd = puedeP('productos', 'EDITAR');
     var editarCostos = puedeP('costos', 'EDITAR');
+    // v15: bajar mercancía, poner lotes y cerrar diferencias de conteo es de almacén (igual que en el servidor).
+    var almacen = editar && (puedeP('mover', 'EDITAR') || puedeP('contar', 'EDITAR')), pone = almacen || (editar && puedeP('entradas', 'EDITAR'));
     $vista.innerHTML = '<h2>Por revisar</h2><div id="rvEstado" class="sub estado-datos" role="status"></div><div id="rvCuerpo"><p>Cargando…</p></div>';
     var datos = null;
     // v11: las facturas que el SAT no pudo verificar se reintentan (el servidor lo hace como mucho una vez por hora).
@@ -4319,10 +4679,10 @@
       var cuerpo = '';
       if (tipo === 'lotes') {
         cuerpo = '<strong>' + esc(x.nombre) + '</strong> <span class="sub">' + esc(x.sku) + '</span><div class="sub">' + esc(x.ubicacion) + ': ' + esc(piezasTxt(x.F, x.NF)) + ' sin lote</div>';
-        if (editar) acciones = '<button type="button" class="btn-chico" data-accion="lote" data-i="' + i + '">Poner lote</button>';
+        if (pone) acciones = '<button type="button" class="btn-chico" data-accion="lote" data-i="' + i + '">Poner lote</button>';
       } else if (tipo === 'caducados') {
         cuerpo = '<strong>' + esc(x.nombre) + '</strong><div class="sub">Lote ' + esc(x.lote) + ' · caducó el ' + esc(fechaHora(x.caducidad)) + '<br>' + esc(x.ubicacion) + ': ' + esc(piezasTxt(x.F, x.NF)) + '</div>';
-        if (editar) acciones = '<button type="button" class="btn-chico" data-accion="merma" data-i="' + i + '">Dar de baja</button>';
+        if (almacen) acciones = '<button type="button" class="btn-chico" data-accion="merma" data-i="' + i + '">Dar de baja</button>';
       } else if (tipo === 'incompletos' || tipo === 'sugerido') {
         cuerpo = '<strong>' + esc(x.nombre) + '</strong> <span class="sub">' + esc(x.sku) + '</span>' +
           (tipo === 'incompletos' ? '<div class="sub">Falta: ' + esc(x.faltan.join(', ')) + '</div>'
@@ -4333,11 +4693,14 @@
       } else if (tipo === 'conteos') {
         cuerpo = '<strong>' + esc(x.nombre) + '</strong><div class="sub">' + esc(x.ubicacion) + (x.lote ? ' · lote ' + esc(x.lote) : '') + ': facturado ' + esc(conSigno(x.F)) + ', no facturado ' + esc(conSigno(x.NF)) + '</div>' +
           '<div class="sub">' + esc(fechaHora(x.fecha)) + (x.usuario ? ' · ' + esc(x.usuario) : '') + '</div>';
-        if (editar) acciones = '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>';
+        if (almacen) acciones = '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>';
       } else if (tipo === 'costos') {
         cuerpo = '<strong>' + esc(x.nombre) + '</strong><div class="sub">Factura ' + esc(dinero(x.costo_factura)) + ' por pieza · catálogo ' + esc(dinero(x.costo_catalogo)) + ' · folio ' + esc(x.folio) + '</div>';
         acciones = (editarCostos ? '<button type="button" class="btn-chico" data-accion="costo" data-i="' + i + '">Usar costo de factura</button>' : '') +
           (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Dejar como está</button>' : '');
+      } else if (tipo === 'costo_iva') {
+        cuerpo = '<strong>' + esc(x.nombre) + '</strong> <span class="sub">' + esc(x.sku) + '</span><div class="sub">Costo guardado <b>' + esc(dinero(x.costo)) + '</b> · con IVA sería <b>' + esc(dinero(x.con_iva)) + '</b> · se vende en ' + esc(dinero(x.precio)) + '</div>';
+        if (editarCostos) acciones = '<button type="button" class="btn-chico" data-accion="ivaya" data-i="' + i + '">Ya incluye IVA</button><button type="button" class="btn-chico" data-accion="ivasumar" data-i="' + i + '">Sumarle el IVA</button>';
       } else if (tipo === 'ventas') {
         cuerpo = '<strong>Nota ' + esc(x.folio) + '</strong> <span class="sub">' + esc(x.cliente) + ' · ' + esc(x.ubicacion) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
           '<ul class="sub">' + x.alertas.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>';
@@ -4345,8 +4708,8 @@
           (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '');
       } else if (tipo === 'autorizaciones') {
         cuerpo = '<strong>' + esc(x.vendedor) + ' · ' + esc(x.cliente) + '</strong> <span class="sub">' + esc(fechaHora(x.fecha)) + (x.ubicacion ? ' · ' + esc(x.ubicacion) : '') + '</span>' +
-          (x.nivel === 'COSTO' ? '<div class="error-txt">Queda abajo del costo.</div>' : '') +
-          '<ul class="lista">' + x.renglones.map(function (l) { return '<li>' + esc(l.cantidad) + ' ' + esc(unidadTxt(l.unidad, l.cantidad)) + ' de <strong>' + esc(l.nombre) + '</strong> a <b>' + esc(dinero(l.precio)) + '</b><div class="sub">Mínimo ' + esc(dinero(l.minimo)) + ' · lista ' + esc(dinero(l.lista)) +
+          (x.controlado ? '<div><span class="etq controlado">Controlado</span> Lo autoriza Dirección.</div>' : '') + (x.nivel === 'COSTO' ? '<div class="error-txt">Queda abajo del costo.</div>' : '') +
+          '<ul class="lista">' + x.renglones.map(function (l) { return '<li>' + esc(l.cantidad) + ' ' + esc(unidadTxt(l.unidad, l.cantidad)) + ' de <strong>' + esc(l.nombre) + '</strong>' + etqControlado({ controlado: l.controlado ? 'SI' : '' }) + ' a <b>' + esc(dinero(l.precio)) + '</b><div class="sub">' + (l.minimo > 0 ? 'Mínimo ' + esc(dinero(l.minimo)) + ' · ' : '') + 'lista ' + esc(dinero(l.lista)) +
             (l.costo !== undefined ? ' · costo ' + esc(dinero(l.costo)) + ' · margen ' + esc(l.margen) + ' %' : '') + '</div></li>'; }).join('') + '</ul><div>Motivo: ' + esc(x.motivo) + '</div>';
         acciones = '<button type="button" class="btn-chico lleno" data-accion="autorizar" data-i="' + i + '">Autorizar</button><button type="button" class="btn-chico" data-accion="noautorizar" data-i="' + i + '">Rechazar</button>';
       } else if (tipo === 'transferencias') {
@@ -4390,7 +4753,7 @@
       } else if (tipo === 'cargas') {
         cuerpo = '<strong>' + esc(x.tipo === 'SURTIR' ? 'Surtido ' : 'Descarga ') + esc(x.folio) + '</strong> <span class="sub">' + esc(x.origen) + ' → ' + esc(x.destino) + ' · ' + esc(fechaHora(x.fecha)) + '</span>' +
           (x.diferencias ? '<div class="sub">' + esc(x.diferencias) + '</div>' : '<div class="sub">Falta que el almacén la reciba.</div>');
-        acciones = x.clave ? (editar ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '')
+        acciones = x.clave ? (almacen ? '<button type="button" class="btn-chico" data-accion="visto" data-i="' + i + '">Revisado</button>' : '')
           : '<button type="button" class="btn-chico" data-accion="carga" data-i="' + i + '">Recibir descarga</button>';
       } else {
         cuerpo = esc(x.nombre || '');
@@ -4410,10 +4773,11 @@
       caja.innerHTML = secciones.map(function (s) {
         var def = SECCIONES_REVISAR[s.tipo] || { titulo: s.tipo, ayuda: '' };
         return '<details class="panel revisar" data-seccion="' + esc(s.tipo) + '"' + (secciones.length === 1 || s.tipo === 'autorizaciones' || abiertas.indexOf(s.tipo) >= 0 ? ' open' : '') + '><summary><span>' + esc(def.titulo) + '</span> <b class="contador">' + esc(s.total) + '</b></summary>' +
-          '<p class="sub">' + esc(def.ayuda) + '</p>' + enBloque(s) + '<ul class="lista">' + s.items.map(function (x, i) { return item(s.tipo, x, i); }).join('') + '</ul>' +
+          '<p class="sub">' + esc(!almacen && def.ayudaVer || def.ayuda) + '</p>' + enBloque(s) + '<ul class="lista">' + s.items.map(function (x, i) { return item(s.tipo, x, i); }).join('') + '</ul>' +
           (s.total > s.items.length ? '<p class="sub">Se muestran ' + s.items.length + ' de ' + s.total + '.</p>' : '') + '</details>';
       }).join('') + btnCodigo;
       ponerCodigo();
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-iva]'), function (b) { b.onclick = function () { confirmarIvaTodos(b.dataset.iva === 'si'); }; });
       Array.prototype.forEach.call(caja.querySelectorAll('[data-todas]'), function (b) { b.onclick = function () { marcarTodas(secciones.filter(function (s) { return s.tipo === b.dataset.todas; })[0]); }; });
       Array.prototype.forEach.call(caja.querySelectorAll('[data-accion]'), function (b) {
         b.onclick = function () {
@@ -4449,6 +4813,7 @@
             enviando(b, true, '…');
             return llamar('marcarRevisado', { clave: x.clave }).then(function () { quitarFila(li); if (vigente(gen)) cargar(); }).catch(function (e) { enviando(b, false); avisarError(e); });
           }
+          if (b.dataset.accion === 'ivaya' || b.dataset.accion === 'ivasumar') return confirmarIva([x], b.dataset.accion === 'ivasumar', b);
           if (b.dataset.accion === 'costo') {
             enviando(b, true, '…');
             return llamar('actualizarCostos', { cambios: JSON.stringify([{ producto_id: x.producto_id, costo: x.costo_factura, recalcular: true }]), folio: x.folio }).then(function (u) {
@@ -4467,13 +4832,29 @@
       li.classList.add('oculto');
       if (n) { var q = Number(n.textContent) - 1; n.textContent = Math.max(0, q); if (q <= 0) sec.classList.add('oculto'); }
     }
+    /** v15: costos guardados antes de esta versión: ¿ya traían IVA o se les suma? */
+    function confirmarIva(l, sumar, b) {
+      enviando(b, true, '…');
+      return llamar('confirmarCostoIva', { ids: l.map(function (x) { return x.producto_id; }).join(','), sumar: sumar }).then(function (r) {
+        avisar((r.hechos === 1 ? '1 costo confirmado' : r.hechos + ' costos confirmados') + (sumar ? ', con el IVA sumado.' : '.') + (r.avisos && r.avisos.length ? ' ' + r.avisos.slice(0, 3).join(' ') : ''));
+        estado.minimos = null;
+        if (vigente(gen)) cargar();
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    }
+    function confirmarIvaTodos(sumar) {
+      var l = datos.secciones.filter(function (s) { return s.tipo === 'costo_iva'; })[0].items.slice(0, 200);
+      confirmar(sumar ? '¿Sumarle el IVA a ' + cuantas(l.length, 'costo') + '?' : '¿Los ' + l.length + ' costos ya incluyen IVA?', sumar ? '<p>Cada costo sube con el IVA de su producto. Si el precio mínimo queda abajo del costo nuevo más su margen, también sube. Los precios de venta no cambian.</p>' : '<p>Los costos se quedan como están y salen de esta lista.</p>', sumar ? 'Sumar el IVA' : 'Sí, ya lo incluyen', function (b) {
+        confirmarIva(l, sumar, b).then(function () { cerrarVentana(false); });
+      });
+    }
     /** v13: botón para resolver varias de una vez (solo lo que se puede sin ver cada una). */
     function enBloque(s) {
+      if (s.tipo === 'costo_iva') return editarCostos && s.items.length > 1 ? '<div class="acciones"><button type="button" class="btn-chico" data-iva="no">Todos ya incluyen IVA</button><button type="button" class="btn-chico" data-iva="si">Sumárselo a todos</button></div>' : '';
       if (s.tipo === 'solicitudes') {
         var n = s.items.filter(function (x) { return x.tipo !== 'DEVOLVER'; }).length;
         return n > 1 ? '<button type="button" class="btn-chico" data-todas="solicitudes">Aprobar ' + n + ' de una vez</button>' : '';
       }
-      return editar && s.descartar && s.items.length > 1 ? '<button type="button" class="btn-chico" data-todas="' + esc(s.tipo) + '">Marcar todas como revisadas</button>' : '';
+      return (s.tipo === 'conteos' ? almacen : editar) && s.descartar && s.items.length > 1 ? '<button type="button" class="btn-chico" data-todas="' + esc(s.tipo) + '">Marcar todas como revisadas</button>' : '';
     }
     function marcarTodas(s) {
       if (s.tipo === 'solicitudes') {
@@ -4541,10 +4922,10 @@
     function ventanaCodigo() {
       vendedores = null;
       conVendedores(function () {
-        var cuerpo = ventana({ titulo: 'Código por teléfono', html: '<form id="fCodigo"><p class="sub">Para un vendedor sin internet que quiere vender abajo del mínimo. El código solo sirve para esa venta y ese precio, por una hora.</p>' +
+        var cuerpo = ventana({ titulo: 'Código por teléfono', html: '<form id="fCodigo"><p class="sub">Para un vendedor sin internet que quiere vender abajo del mínimo o un controlado. El código solo sirve para esa venta y ese precio, por una hora.</p>' +
           '<label for="cdVen">Vendedor</label><select id="cdVen">' + opciones([{ valor: '', texto: 'Elige…' }].concat((vendedores || []).map(function (v) { return { valor: v.id, texto: v.nombre }; })), '') + '</select>' +
           '<label for="cdNum">Número de solicitud (te lo dicta él)</label><input id="cdNum" inputmode="numeric" maxlength="7" autocomplete="off" required>' +
-          '<label for="cdNota">Producto y precio que autorizas</label><input id="cdNota" maxlength="200" required><p class="sub">Si queda abajo del costo y no eres administrador, la venta se marcará para revisar.</p>' +
+          '<label for="cdNota">Producto, piezas y precio que autorizas</label><input id="cdNota" maxlength="200" required><p class="sub">Si queda abajo del costo y no eres de Dirección, la venta se marcará para revisar.</p>' +
           '<button type="submit" class="btn">Dar código</button><div id="cdSale"></div></form>' });
         cuerpo.querySelector('#fCodigo').onsubmit = function (ev) {
           ev.preventDefault();
@@ -4742,6 +5123,9 @@
         '<label for="vcRol">Perfil</label><select id="vcRol"><option value="">Elige</option><option value="DIRECCION">Dirección</option><option value="VENDEDOR">Vendedor</option><option value="FACTURACION">Facturación</option><option value="ALMACEN">Almacén (de antes)</option><option value="ADMINISTRATIVO">Administrativo (de antes)</option></select>' +
         '<div id="vcVendedorCaja" class="oculto"><label for="vcVendedor">¿Qué vendedor? (para ver su camioneta)</label><select id="vcVendedor"><option value="">Sin camioneta</option></select><p class="nota-caja oculto" id="vcSinVen">Todavía no hay usuarios con perfil Vendedor. Crea uno abajo, en Usuarios, y asígnale su camioneta en Almacenes.</p></div>' +
         '<button class="btn" type="button" id="vcEntrar">Ver como este perfil</button></div>' : '') +
+      // v15: controlados con autorización de Dirección (interruptor).
+      (admin ? '<div class="panel"><h3>Medicamentos controlados</h3><label class="casilla interruptor" for="ctPedir"><input type="checkbox" id="ctPedir" role="switch"' + (estado.controladosPiden === false ? '' : ' checked') + '> Pedir autorización para vender controlados</label>' +
+        '<p class="sub">Prendido: el vendedor pide permiso y Dirección lo autoriza desde Inicio o Revisar. Sin internet, Dirección le dicta un código. Apagado: se venden como cualquier producto.</p></div>' : '') +
       (admin ? '<div class="panel"><h3>Precio mínimo</h3><p class="sub">Margen mínimo general: el precio mínimo de cada producto = costo + este margen (si el producto no tiene uno propio). Los vendedores ven el mínimo, nunca el costo.</p>' +
         '<form id="fMargen"><label for="mgGeneral">Margen mínimo general (%)</label><input id="mgGeneral" name="margen_general" type="number" min="0" max="1000" step="0.1" inputmode="decimal" disabled placeholder="Cargando…">' +
         '<button class="btn" type="submit">Guardar margen</button></form></div>' +
@@ -4857,6 +5241,15 @@
       pintarBarras();
     }
 
+    var ctP = document.getElementById('ctPedir');
+    if (ctP) ctP.onchange = function () {
+      var pedir = ctP.checked; ctP.disabled = true;
+      llamar('guardarControlados', { pedir: pedir }).then(function (r) {
+        estado.controladosPiden = r.pedir; ctP.disabled = false; ctP.checked = r.pedir;
+        cargarBase().catch(function () {}); if (estado.dv) cargarDatosVentas().catch(function () {});
+        avisar(r.pedir ? 'Los controlados piden autorización.' : 'Los controlados se venden sin pedir autorización.');
+      }).catch(function (e) { ctP.disabled = false; ctP.checked = !pedir; avisarError(e); });
+    };
     var fDt = document.getElementById('fDiasT');
     if (fDt) {
       if (!estado.dv) cargarDatosVentas().then(function (d) { var x = document.getElementById('dtDias'); if (x && vigente(gen) && document.activeElement !== x) x.value = d.dias_transferencia || 2; }).catch(function () {});
@@ -5310,13 +5703,25 @@
     return c.lineas.filter(function (l) { var p = productoPorId(l.producto_id), m = p ? minimoDe(p, l.unidad) : 0; return m > 0 && Number(l.precio) > 0 && Number(l.precio) < m - 0.005; })
       .map(function (l) { return { producto_id: l.producto_id, unidad: l.unidad, cantidad: Number(l.cantidad), precio: Number(l.precio) }; });
   }
+  /** v15: lo que necesita autorización: precios abajo del mínimo y controlados (si Dirección lo tiene prendido). */
+  function porAutorizar(c) {
+    var r = lineasBajas(c).map(function (l) { l.bajo = true; return l; });
+    if (!dv().controlados || c.modo === 'pedido') return r;
+    c.lineas.forEach(function (l) {
+      var p = productoPorId(l.producto_id);
+      if (!p || p.controlado !== 'SI' || !(Number(l.cantidad) > 0) || !(Number(l.precio) > 0)) return;
+      var ya = r.filter(function (x) { return x.producto_id === l.producto_id && x.unidad === l.unidad && x.cantidad === Number(l.cantidad) && x.precio === Number(l.precio) && !x.controlado; })[0];
+      if (ya) ya.controlado = true; else r.push({ producto_id: l.producto_id, unidad: l.unidad, cantidad: Number(l.cantidad), precio: Number(l.precio), controlado: true });
+    });
+    return r;
+  }
   function autTexto(lineas) { return lineas.map(function (l) { return l.producto_id + '|' + l.unidad + '|' + l.cantidad + '|' + Number(l.precio).toFixed(2); }).sort().join(';'); }
 
   /** ¿La autorización que tiene esta venta cubre todos los precios bajos? */
   function autCubre(c, bajas) {
     var a = c.aut;
     if (!a || !bajas.length) return false;
-    if (a.via === 'PROPIA') return a.texto === autTexto(bajas);
+    if (a.via === 'PROPIA') return a.texto === autTexto(bajas) && !bajas.some(function (l) { return l.controlado; });
     if (a.via === 'CODIGO') return !!a.codigo && a.texto === autTexto(bajas) && Date.now() - a.t < 3600000;
     return a.estado === 'APROBADA' && bajas.every(function (l) { return a.lineas.some(function (x) { return x.producto_id === l.producto_id && x.unidad === l.unidad && l.cantidad <= x.cantidad && l.precio >= x.precio - 0.005; }); });
   }
@@ -5331,9 +5736,9 @@
 
   /** Pide autorización en la app, o con código por teléfono si no hay internet. */
   function pedirAutorizacion(c, listo) {
-    var bajas = lineasBajas(c), clave = dv().clave_codigos || '';
-    function resumen() { return '<ul class="lista">' + bajas.map(function (l) { var p = productoPorId(l.producto_id) || {}; return '<li><strong>' + esc(p.nombre) + '</strong><div class="sub">' + l.cantidad + ' ' + esc(unidadTxt(l.unidad, l.cantidad)) + ' a <b>' + esc(dinero(l.precio)) + '</b> · mínimo ' + esc(dinero(minimoDe(p, l.unidad))) + ' · lista ' + esc(dinero(precioLista(p, l.unidad))) + '</div></li>'; }).join('') + '</ul>'; }
-    var cuerpo = ventana({ titulo: 'Pedir autorización', html: resumen() + '<form id="fAut"><label for="auMotivo">¿Por qué ese precio? <span class="obligatorio">*</span></label><input id="auMotivo" maxlength="200" required placeholder="Ej. compra grande, se lleva 3 cajas">' +
+    var bajas = porAutorizar(c), clave = dv().clave_codigos || '', controlado = bajas.some(function (l) { return l.controlado; }), bajo = bajas.some(function (l) { return l.bajo; });
+    function resumen() { return '<ul class="lista">' + bajas.map(function (l) { var p = productoPorId(l.producto_id) || {}; return '<li><strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + '<div class="sub">' + l.cantidad + ' ' + esc(unidadTxt(l.unidad, l.cantidad)) + ' a <b>' + esc(dinero(l.precio)) + '</b>' + (!l.bajo ? '' : ' · mínimo ' + esc(dinero(minimoDe(p, l.unidad))) + ' · lista ' + esc(dinero(precioLista(p, l.unidad)))) + '</div></li>'; }).join('') + '</ul>'; }
+    var cuerpo = ventana({ titulo: 'Pedir autorización', html: (controlado ? '<p class="sub">Los medicamentos controlados los autoriza Dirección antes de venderlos.</p>' : '') + resumen() + '<form id="fAut"><label for="auMotivo">' + (bajo ? '¿Por qué ese precio?' : 'Motivo') + ' <span class="obligatorio">*</span></label><input id="auMotivo" maxlength="200" required placeholder="' + (bajo ? 'Ej. compra grande, se lleva 3 cajas' : 'Ej. cliente de siempre, trae receta') + '">' +
       '<button type="submit" class="btn">Pedir en la app</button></form>' +
       (clave ? '<button type="button" class="btn sec" id="auCodigo">Sin internet: pedir código por teléfono</button><div id="auCaja"></div>' : '') });
     var f = cuerpo.querySelector('#fAut');
@@ -5342,7 +5747,7 @@
       var m = document.getElementById('auMotivo').value.trim();
       if (!m) return avisar('Escribe el motivo.', true);
       var b = f.querySelector('button'); enviando(b, true, 'Enviando…');
-      llamar('pedirAutorizacion', { lineas: JSON.stringify(bajas), cliente_id: c.cliente_id, ubicacion_id: c.ubicacion_id, motivo: m }).then(function (r) {
+      llamar('pedirAutorizacion', { lineas: JSON.stringify(bajas.map(function (l) { return { producto_id: l.producto_id, unidad: l.unidad, cantidad: l.cantidad, precio: l.precio }; })), cliente_id: c.cliente_id, ubicacion_id: c.ubicacion_id, motivo: m }).then(function (r) {
         c.aut = { via: 'APP', id: r.id, estado: 'PENDIENTE', lineas: bajas, avisa_a: r.avisa_a || [], t: Date.now() };
         guardarCarrito();
         avisar('Solicitud enviada' + (r.avisa_a && r.avisa_a.length ? ' a ' + r.avisa_a.join(' y ') : '') + '.');
@@ -5365,7 +5770,7 @@
             if (cod !== bueno) return avisar('Ese código no es de esta solicitud. Revísalo con quien te lo dio.', true);
             c.aut = { via: 'CODIGO', codigo: cod, bloque: bloque, texto: texto, t: Date.now() };
             guardarCarrito();
-            avisar('Precio autorizado.');
+            avisar(bajo ? 'Precio autorizado.' : 'Venta autorizada.');
             cerrarVentana(false, listo);
           });
         };
@@ -5387,13 +5792,93 @@
         if (r.estado !== 'PENDIENTE') {
           c.aut.estado = r.estado; c.aut.resolvio = r.resolvio; c.aut.nota = r.nota;
           guardarCarrito();
-          avisar(r.estado === 'APROBADA' ? r.resolvio + ' autorizó el precio.' : r.resolvio + ' no autorizó el precio' + (r.nota ? ': ' + r.nota : '.'), r.estado !== 'APROBADA');
+          avisar(r.estado === 'APROBADA' ? r.resolvio + ' autorizó la venta.' : r.resolvio + ' no autorizó la venta' + (r.nota ? ': ' + r.nota : '.'), r.estado !== 'APROBADA');
           if (navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
           alCambiar();
         } else vigilarAutorizacion(c, gen, alCambiar);
       }, function () { vigilarAutorizacion(c, gen, alCambiar); });
     }, 6000);
   }
+
+  /** v13/v15: precios bajos o controlados: pedir permiso, esperar respuesta o decir quién autorizó. La usan Vender y la vista sencilla. */
+  function cajaAutorizacion(box, c, gen, repintar, alLlegar) {
+    if (!box) return;
+    var piden = c.modo === 'pedido' ? [] : porAutorizar(c);
+    if (!piden.length) { box.innerHTML = ''; return; }
+    var a = c.aut, ok = autCubre(c, piden), controlado = piden.some(function (l) { return l.controlado; }), bajo = piden.some(function (l) { return l.bajo; });
+    if (ok) box.innerHTML = '<div class="nota-caja bien">' + (a.via === 'PROPIA' ? 'Tú autorizas vender abajo del mínimo. Queda registrado.' : (a.via === 'CODIGO' ? 'Autorizado con código.' : 'Autorizado por ' + esc(a.resolvio) + '.')) + '</div>';
+    else if (a && a.via === 'APP' && a.estado === 'PENDIENTE') box.innerHTML = '<div class="nota-caja">Esperando la autorización' + (a.avisa_a && a.avisa_a.length ? ' (' + esc(a.avisa_a.join(', ')) + ')' : '') + '… <button type="button" class="enlace" id="vAutOtra">Cambiar solicitud</button></div>';
+    else box.innerHTML = '<div class="nota-caja">' + (a && a.estado === 'RECHAZADA' ? esc(a.resolvio) + ' no lo autorizó' + (a.nota ? ': ' + esc(a.nota) : '') + '. ' : (controlado ? 'Lleva un medicamento controlado: lo autoriza Dirección' + (bajo ? ', junto con el precio abajo del mínimo' : '') + '. ' : 'Hay precios abajo del mínimo. ')) +
+      (!controlado && (dv().autoriza || {}).minimo ? '<button type="button" class="btn-chico" id="vAutYo">Vender así (yo autorizo)</button>' : '<button type="button" class="btn-chico lleno" id="vAutPedir">Pedir autorización</button>') + '</div>';
+    var b;
+    if ((b = document.getElementById('vAutPedir')) || (b = document.getElementById('vAutOtra'))) b.onclick = function () { pedirAutorizacion(c, repintar); };
+    if ((b = document.getElementById('vAutYo'))) b.onclick = function () { c.aut = { via: 'PROPIA', texto: autTexto(piden) }; guardarCarrito(); repintar(); };
+    vigilarAutorizacion(c, gen, alLlegar);
+  }
+
+  // ---------- v15: tarjeta de un producto en la venta (Vender y vista sencilla) ----------
+
+  /** Ícono y color según la categoría del producto. */
+  function tipoDe(p) {
+    var t = normal(p && p.categoria), f = normal((p && p.forma) || '') + ' ' + normal((p && p.presentacion) || '');
+    if (/medic/.test(t)) return ['med', /tablet|comprim|gragea/.test(f) ? 'tableta' : 'capsula'];
+    if (/soluc|suero/.test(t)) return ['sol', 'suero'];
+    if (/inyec|venoc|jering|aguja/.test(t)) return ['iny', 'jeringa'];
+    if (/diagn|equipo/.test(t)) return ['equ', 'equipo'];
+    if (/protec|campo|guante/.test(t)) return ['pro', 'escudo'];
+    if (/curac|antis/.test(t)) return ['cur', 'curacion'];
+    return ['otro', 'productos'];
+  }
+  function mosaico(p) { var t = tipoDe(p); return '<span class="tipo t-' + t[0] + '" title="' + esc((p && p.categoria) || 'Sin categoría') + '">' + ico(t[1]) + '</span>'; }
+
+  /** − [cantidad] + */
+  function htmlPasos(i, l, nombre) {
+    return '<div class="pasos"><button type="button" data-menos="' + i + '" aria-label="Quitar uno">' + ico('menos') + '</button><input type="number" min="1" step="1" inputmode="numeric" data-campo="cantidad" data-cant="' + i + '" aria-label="Cantidad de ' + esc(nombre) + '" value="' + esc(l.cantidad) + '"><button type="button" data-mas="' + i + '" aria-label="Agregar uno">' + ico('agregar') + '</button></div>';
+  }
+  var precioAbierto = null; // renglón cuyo precio se está cambiando (solo con el lápiz)
+  /** El precio se ve fijo; solo se cambia tocando el lápiz. */
+  function htmlPrecio(i, l, p) {
+    return '<span class="precio">' + esc(dinero(l.precio)) + (l.unidad === 'CAJA' ? ' por caja' : ' c/u') + ' ' + lapiz('', 'Cambiar precio de ' + p.nombre, ' data-precio="' + i + '"') + '</span>';
+  }
+  function htmlEditarPrecio(i, l, p) {
+    var min = minimoDe(p, l.unidad);
+    return '<form class="edita" data-edita="' + i + '"><label for="vPrecio">Precio por ' + (l.unidad === 'CAJA' ? 'caja' : 'pieza') + '</label><div class="edita-fila"><div class="din"><i>$</i><input id="vPrecio" data-campo="precio" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(l.precio) + '"></div>' +
+      '<dl><dt>Lista</dt><dd>' + esc(dinero(precioLista(p, l.unidad))) + '</dd>' + (min ? '<dt>Mínimo</dt><dd>' + esc(dinero(min)) + '</dd>' : '') + '</dl></div><p class="bajo oculto" id="vBajo"></p>' +
+      '<div class="edita-botones"><button type="button" id="vPrecioNo">Cancelar</button><button type="submit" class="ok">Cambiar precio</button></div></form>';
+  }
+  /** Conecta lápiz, cancelar y guardar del precio. raiz: donde están los renglones. */
+  /** Si la barra del total o el menú tapan algo recién abierto, lo sube a la mitad de la pantalla. */
+  function destapar(el) {
+    var barra = document.getElementById('vCobro') || document.getElementById('menu');
+    if (!el || !el.scrollIntoView || !barra) return;
+    var r = el.getBoundingClientRect(), b = barra.getBoundingClientRect();
+    if (r.top < 90 || (r.bottom > b.top && r.top < b.bottom) || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'center' });
+  }
+  function conectarPrecio(raiz, c, repintar, esPedido) {
+    Array.prototype.forEach.call(raiz.querySelectorAll('[data-precio]'), function (b) {
+      b.onclick = function () { precioAbierto = c.lineas[Number(b.dataset.precio)]; repintar(); var x = document.getElementById('vPrecio'); if (x) { x.focus(); if (x.select) x.select(); destapar(x.form); } };
+    });
+    var f = raiz.querySelector('form.edita');
+    if (!f) return;
+    var l = c.lineas[Number(f.dataset.edita)], p = productoPorId(l.producto_id) || {}, min = minimoDe(p, l.unidad), x = document.getElementById('vPrecio'), bajo = document.getElementById('vBajo');
+    function revisar() {
+      var v = Number(x.value), si = min > 0 && v > 0 && v < min - 0.005;
+      bajo.classList.toggle('oculto', !si);
+      bajo.textContent = esPedido ? 'Está abajo del mínimo: en un pedido no se puede.' : ((dv().autoriza || {}).minimo ? 'Está abajo del mínimo: tú lo autorizas al guardar.' : 'Está abajo del mínimo: va a pedir autorización.');
+    }
+    x.oninput = revisar; revisar();
+    document.getElementById('vPrecioNo').onclick = function () { precioAbierto = null; repintar(); };
+    f.onsubmit = function (ev) {
+      ev.preventDefault();
+      if (!(Number(x.value) > 0)) return avisar('Escribe el precio.', true);
+      l.precio = redondo(x.value); precioAbierto = null; guardarCarrito(); repintar();
+    };
+  }
+  /** Avisos y botones de un renglón: lo que falta, pasar piezas a otra nota, "Sí lo traigo". */
+  function htmlAvisosRenglon(i, x) {
+    return (x.error ? '<div class="alerta" role="alert"><p>' + ico('revisar') + '<span>' + esc(x.error) + '</span></p>' + (x.segunda ? botonSegunda(i, x.segunda) : '') + '</div>' : '') + (x.aviso ? '<div class="nota-caja">' + esc(x.aviso) + '</div>' : '');
+  }
+  function botonSegunda(i, n) { return '<button type="button" class="btn-rojo" data-segunda="' + i + '">Pasar ' + cuantas(n, 'pieza') + ' a otra nota sin factura</button>'; }
 
   // ---------- v13: comprobante de transferencia (clave de rastreo o captura) ----------
 
@@ -5619,7 +6104,8 @@
   function revisarCarrito(c) {
     var r = { total: 0, errores: [], avisos: [], porLinea: [] };
     var esPedido = c.modo === 'pedido';
-    var autorizado = !esPedido && autCubre(c, lineasBajas(c));
+    var piden = esPedido ? [] : porAutorizar(c), autorizado = autCubre(c, piden);
+    r.piden = piden; r.autorizado = autorizado;
     var tp = topados(c), topes = tp.map(function (t) { return t.linea; }), reales = tp.map(function (t) { return t.real; });
     c.lineas.forEach(function (l, i) {
       var p = productoPorId(l.producto_id);
@@ -5634,7 +6120,10 @@
       if (cant <= 0) x.error = 'Falta la cantidad.';
       else if (!(precio > 0)) x.error = 'Falta el precio.';
       else if (min > 0 && precio < min - 0.005 && (esPedido || !autorizado)) x.error = 'Abajo del mínimo (' + dinero(min) + ')' + (esPedido ? '.' : ': necesita autorización.');
+      else if (!esPedido && !autorizado && p.controlado === 'SI' && dv().controlados) { x.error = 'Es controlado: lo autoriza Dirección antes de venderlo.'; x.controlado = true; }
       else if (topes.indexOf(l) >= 0) x.aviso = 'Quedó en su mínimo: el descuento real es ' + reales[topes.indexOf(l)] + ' %.';
+      // La existencia se revisa aunque falte la autorización: primero se dice lo que no alcanza.
+      if (x.controlado) x.antes = x.error, x.error = '';
       if (!x.error && c.clase && c.ubicacion_id && !estado.ex) { if (!esPedido) x.error = 'Cargando existencias…'; }
       else if (!x.error && c.clase && c.ubicacion_id) {
         var lib = libresPara(c.ubicacion_id, p.id, apartaDe(c));
@@ -5655,12 +6144,13 @@
           else { x.error = 'Solo hay ' + (lib.NF + lib.F) + ' piezas libres.'; x.traer = falta; }
         } else if (c.clase === 'NF' && lib.NF < pz) x.aviso = (x.aviso ? x.aviso + ' ' : '') + (pz - lib.NF === 1 ? '1 pieza sale' : (pz - lib.NF) + ' piezas salen') + ' de lo facturado (en el cierre de mes va a público en general).';
       }
+      if (x.antes && !x.error) x.error = x.antes; else x.controlado = false;
       if (!x.error && l.lote_id && estado.lotes[l.lote_id] && yaCaduco(estado.lotes[l.lote_id].caducidad)) x.error = 'El lote ' + estado.lotes[l.lote_id].lote + ' ya caducó: elige otro lote.';
       if (x.error || x.aviso) {
         var malas = c.ubicacion_id ? caducadasEn(c.ubicacion_id, p.id) : 0;
         if (malas && /piezas/.test(x.error || x.aviso)) { var t = ' Hay ' + malas + ' más, pero ya caducaron.'; if (x.error) x.error += t; else x.aviso += t; }
       }
-      if (x.error) r.errores.push(p.nombre + ': ' + x.error);
+      if (x.error) { r.errores.push(p.nombre + ': ' + x.error); }
     });
     r.total = redondo(r.total);
     if (!esPedido && c.forma === 'CREDITO') {
@@ -5668,9 +6158,9 @@
       var s = saldoCliente(cl);
       var pagado = (Number(c.pagado) || 0) + (Number(c.pedido_pagado) || 0);
       if (!cl) r.errores.push('Para vender a crédito elige un cliente.');
-      else if (cl.estado === 'PROVISIONAL') r.errores.push('Cliente provisional: solo contado hasta que el administrador confirme su crédito.');
+      else if (cl.estado === 'PROVISIONAL') r.errores.push('Cliente provisional: solo contado hasta que Dirección confirme su crédito.');
       else if (!(Number(cl.dias) > 0)) r.errores.push('Este cliente es de contado.');
-      else if (s.vencido > 0.005 && cl.vencido_ok !== 'SI') r.errores.push('Tiene adeudo vencido de ' + dinero(s.vencido) + ': solo contado, salvo permiso del administrador.');
+      else if (s.vencido > 0.005 && cl.vencido_ok !== 'SI') r.errores.push('Tiene adeudo vencido de ' + dinero(s.vencido) + ': solo contado, salvo permiso de Dirección.');
       else if (Number(cl.limite) > 0 && s.saldo + r.total - pagado > Number(cl.limite) + 0.005) r.errores.push('Pasa su límite de crédito de ' + dinero(cl.limite) + ' (debe ' + dinero(s.saldo) + ').' + ' Con más anticipo le alcanza.');
       if (pagado > r.total + 0.005) r.errores.push('El anticipo es mayor que el total.');
     }
@@ -5691,7 +6181,7 @@
   /** v13: el sistema no las tiene pero el vendedor sí: dice cuántas trae y de qué lote. */
   function siLoTraigo(l, falta, listo) {
     var p = productoPorId(l.producto_id) || {}, conLote = p.requiere_lote === 'SI';
-    var cuerpo = ventana({ titulo: 'Sí lo traigo', html: '<p><strong>' + esc(p.nombre) + '</strong></p><p class="sub">El sistema no tiene ' + (falta === 1 ? 'esa pieza' : 'esas ' + falta + ' piezas') + ' en tu camioneta. Cuenta lo que traes en la mano: se vende sin factura y Almacén revisa después de dónde salió.</p>' +
+    var cuerpo = ventana({ titulo: 'Sí lo traigo', html: '<p><strong>' + esc(p.nombre) + '</strong></p><p class="sub">El sistema no tiene ' + (falta === 1 ? 'esa pieza' : 'esas ' + falta + ' piezas') + ' en tu camioneta. Cuenta lo que traes en la mano: se vende sin factura y Dirección revisa después de dónde salió.</p>' +
       '<form id="fTraigo"><label for="trPz">¿Cuántas piezas traes de las que faltan?</label><input id="trPz" type="number" min="1" step="1" inputmode="numeric" required>' +
       '<div class="fila"><div><label for="trLote">Lote' + (conLote ? ' <span class="obligatorio">*</span>' : '') + '</label><input id="trLote" maxlength="40"></div><div><label for="trCad">Caducidad' + (conLote ? ' <span class="obligatorio">*</span>' : '') + '</label><input id="trCad" type="date"></div></div>' +
       '<div class="fila botones"><button type="button" class="btn sec" id="trNo">Cancelar</button><button type="submit" class="btn">Usar estas piezas</button></div></form>' });
@@ -6369,40 +6859,41 @@
       (c.viene_de ? '<div class="nota-caja">Segunda nota (sin factura) de la venta <b>' + esc(c.viene_de) + '</b>. Se cobra aparte.</div>' : '') +
       (c.pedido_folio ? '<div class="nota-caja">Surtiendo el pedido <b>' + esc(c.pedido_folio) + '</b>. <button type="button" class="enlace" id="vSoltar">Dejar de surtirlo</button></div>' : '') +
       (esPedido ? '<div class="nota-caja">Capturando un <b>pedido anticipado</b>: aparta lo que hay y lo que falta va a Por resurtir.' + (puedeP('ventas', 'EDITAR') ? ' <button type="button" class="enlace" id="vModoVenta">Mejor vender</button>' : '') + '</div>' : '') +
-      '<div class="panel">' +
-      (propia && !esPedido && !deGeneral ? '<label>Sale de</label><div class="fijo" id="vUbFijo"><strong>' + esc(nombreUbicacion(propia)) + '</strong> <span class="sub">(tu camioneta)</span></div>'
-        : '<label for="vUb">' + (esPedido ? 'Se surte de' : 'Sale de') + '</label><select id="vUb">' + opcionesUbicaciones(c.ubicacion_id, function (u) { return ubs.some(function (x) { return x.id === u.id; }); }) + '</select>') +
-      '<label>Cliente</label><div id="vCliente"></div>' +
-      '<label>¿El cliente quiere factura?</label><div class="opciones-dos" id="vClase">' +
-        '<button type="button" class="chip' + (c.clase === 'NF' ? ' activo' : '') + '" data-clase="NF">No</button>' +
-        '<button type="button" class="chip' + (c.clase === 'F' ? ' activo' : '') + '" data-clase="F">Sí</button></div>' +
+      '<div class="panel datos-venta"><div class="ren">' + ico('almacenes') +
+      (propia && !esPedido && !deGeneral ? '<span class="rot">Sale de</span><div class="ren-valor" id="vUbFijo"><strong>' + esc(nombreUbicacion(propia)) + '</strong></div>'
+        : '<label class="rot" for="vUb">' + (esPedido ? 'Se surte de' : 'Sale de') + '</label><select id="vUb">' + opcionesUbicaciones(c.ubicacion_id, function (u) { return ubs.some(function (x) { return x.id === u.id; }); }) + '</select>') + '</div>' +
+      '<div class="ren alto">' + ico('cliente') + '<div id="vCliente"></div></div>' +
+      '<div class="ren">' + ico('notas') + '<span class="rot">¿Quiere factura?</span><div class="seg" id="vClase" role="group" aria-label="¿El cliente quiere factura?">' +
+        '<button type="button" class="chip' + (c.clase === 'NF' ? ' activo' : '') + '" data-clase="NF" aria-pressed="' + (c.clase === 'NF') + '">No</button>' +
+        '<button type="button" class="chip' + (c.clase === 'F' ? ' activo' : '') + '" data-clase="F" aria-pressed="' + (c.clase === 'F') + '">Sí</button></div></div>' +
       '<div id="vFactura"></div></div>' +
-      '<div class="panel"><label for="vBus">Productos</label>' + buscador('vBus', 'vEsc', '', 'Buscar o escanear producto') +
+      '<div class="busca-grande">' + ico('lupa') + buscador('vBus', 'vEsc', '', 'Agregar producto') + '</div>' +
       '<ul class="lista sugerencias" id="vSug"></ul><ul class="lista" id="vLineas"></ul>' +
-      '<label>Descuento</label><div class="chips" id="vDesc">' +
-        [['ninguno', 'Precio de lista'], ['p5', '-5%'], ['p10', '-10%'], ['minimo', 'Mínimo'], ['libre', c.descuento.libre && c.descuento.pct > 0 && !c.descuento.editando ? '-' + c.descuento.pct + '%' : 'Otro %']].map(function (o) {
+      '<div class="panel"><span class="tit">Descuento</span><div class="seg" id="vDesc" role="group" aria-label="Descuento">' +
+        [['ninguno', 'Lista'], ['p5', '-5%'], ['p10', '-10%'], ['minimo', 'Mínimo'], ['libre', c.descuento.libre && c.descuento.pct > 0 && !c.descuento.editando ? '-' + c.descuento.pct + '%' : 'Otro %']].map(function (o) {
           var activo = (o[0] === 'ninguno' && c.descuento.tipo === 'ninguno') || (o[0] === 'minimo' && c.descuento.tipo === 'minimo') ||
             (o[0] === 'p5' && c.descuento.tipo === 'pct' && c.descuento.pct === 5 && !c.descuento.libre) || (o[0] === 'p10' && c.descuento.tipo === 'pct' && c.descuento.pct === 10 && !c.descuento.libre) ||
             (o[0] === 'libre' && c.descuento.libre && c.descuento.pct > 0 && !c.descuento.editando);
-          return '<button type="button" class="chip' + (activo ? ' activo' : '') + '" data-desc="' + o[0] + '">' + esc(o[1]) + '</button>';
+          return '<button type="button" class="chip' + (activo ? ' activo' : '') + '" data-desc="' + o[0] + '" aria-pressed="' + activo + '">' + esc(o[1]) + '</button>';
         }).join('') + '</div>' +
       '<div id="vLibre" class="con-boton' + (c.descuento.editando ? '' : ' oculto') + '"><input id="vPct" type="number" min="0" max="100" step="0.5" inputmode="decimal" aria-label="Por ciento de descuento" placeholder="Por ciento" value="' + esc(c.descuento.libre && c.descuento.pct ? c.descuento.pct : '') + '"><button type="button" class="btn-chico" id="vPctOk">Aplicar</button></div>' +
       '<label class="casilla' + (c.cliente_id ? '' : ' oculto') + '" id="vGuardarLbl"><input type="checkbox" id="vGuardar"' + (c.guardar ? ' checked' : '') + '> Guardar para este cliente</label>' +
-      '<div class="total-venta" id="vTotal"></div></div>' +
-      (esPedido ? '<div class="panel"><label for="vEntrega">Fecha de entrega</label><input id="vEntrega" type="date" value="' + esc(c.fecha_entrega || '') + '"></div>' :
-        '<div class="panel"><label>Pago</label><div class="opciones-dos" id="vForma">' +
-        '<button type="button" class="chip' + (c.forma === 'CONTADO' ? ' activo' : '') + '" data-forma="CONTADO">Contado</button>' +
-        '<button type="button" class="chip' + (c.forma === 'CREDITO' ? ' activo' : '') + '" data-forma="CREDITO">Crédito</button></div>' +
+      (esPedido ? '<label class="tit" for="vEntrega">Fecha de entrega</label><input id="vEntrega" type="date" value="' + esc(c.fecha_entrega || '') + '"></div>' :
+        '<span class="tit">Pago</span><div class="seg" id="vForma" role="group" aria-label="Pago">' +
+        '<button type="button" class="chip' + (c.forma === 'CONTADO' ? ' activo' : '') + '" data-forma="CONTADO" aria-pressed="' + (c.forma === 'CONTADO') + '">Contado</button>' +
+        '<button type="button" class="chip' + (c.forma === 'CREDITO' ? ' activo' : '') + '" data-forma="CREDITO" aria-pressed="' + (c.forma === 'CREDITO') + '">Crédito</button></div>' +
         '<div id="vAnticipo" class="' + (c.forma === 'CREDITO' ? '' : 'oculto') + '"><label for="vPagado">Anticipo (opcional)</label><input id="vPagado" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(c.pagado || '') + '"><div id="vAlcanza"></div></div>' +
         '<div id="vPedidoPago"></div>' +
-        '<div id="vFormaPagoBox"><label>' + (c.forma === 'CREDITO' ? 'El anticipo fue en' : 'Pagó con') + '</label><div class="chips" id="vFormaPago">' + (dv().formas_pago || []).map(function (f) {
-          return '<button type="button" class="chip' + (c.forma_pago === f ? ' activo' : '') + '" data-fp="' + f + '">' + esc(nombreMetodo(f)) + '</button>';
+        '<div id="vFormaPagoBox"><label>' + (c.forma === 'CREDITO' ? 'El anticipo fue en' : 'Pagó con') + '</label><div class="seg varios" id="vFormaPago" role="group" aria-label="Pagó con">' + (dv().formas_pago || []).map(function (f) {
+          return '<button type="button" class="chip' + (c.forma_pago === f ? ' activo' : '') + '" data-fp="' + f + '" aria-pressed="' + (c.forma_pago === f) + '">' + ico({ EFECTIVO: 'billete', TRANSFERENCIA: 'mover', TARJETA: 'tarjeta' }[f] || 'ventas') + esc(nombreMetodo(f)) + '</button>';
         }).join('') + '</div></div><div id="vTransfCaja"></div></div>') +
       '<div class="panel"><label for="vNota">Nota (opcional)</label><input id="vNota" maxlength="200" value="' + esc(c.nota || '') + '">' +
-      '<div id="vAut"></div><div id="vErrores" class="error-txt"></div>' +
-      '<button type="button" class="btn" id="vGuardarVenta">' + (esPedido ? 'Guardar pedido' : 'Guardar nota') + '</button>' +
-      (!esPedido && puedeP('pedidos', 'EDITAR') && !c.pedido_id ? '<button type="button" class="btn sec" id="vModoPedido">Es pedido para otro día</button>' : '') +
-      (c.lineas.length || c.cliente_id ? '<button type="button" class="enlace" id="vVaciar">Empezar de nuevo</button>' : '') + '</div>';
+      '<div class="acciones">' + (!esPedido && puedeP('pedidos', 'EDITAR') && !c.pedido_id ? '<button type="button" class="btn-chico" id="vModoPedido">Es pedido para otro día</button>' : '') +
+      (c.lineas.length || c.cliente_id ? '<button type="button" class="btn-chico" id="vVaciar">Empezar de nuevo</button>' : '') + '</div></div>' +
+      // v15: el total y Guardar, siempre a la vista; junto al aviso va el botón que lo resuelve.
+      '<div class="cobro" id="vCobro"><div id="vAut"></div><div id="vErrores"></div><div class="cobro-fila"><div class="total-venta" id="vTotal"></div>' +
+      '<button type="button" class="btn-blanco" id="vGuardarVenta">' + (esPedido ? 'Guardar pedido' : 'Guardar nota') + '</button></div></div>';
+    var intento = false; // ya tocó Guardar: se dice todo lo que falta
 
     function guardarYRepintar() { guardarCarrito(); pintarLineas(); }
 
@@ -6411,7 +6902,7 @@
       var box = document.getElementById('vCliente');
       if (cl) {
         var fresca = lineaFrescura(cl);
-        box.innerHTML = '<div class="cliente-elegido"><div class="mov-cab"><strong>' + esc(cl.nombre) + (cl.estado === 'PROVISIONAL' ? ' <span class="etq pronto">Provisional</span>' : '') + '</strong>' + (puedeP('clientes', 'EDITAR') ? lapiz('vEditarCli', 'Editar datos del cliente') : '') + '</div>' +
+        box.innerHTML = '<div class="cliente-elegido cliente-venta"><div class="mov-cab"><strong>' + esc(cl.nombre) + (cl.estado === 'PROVISIONAL' ? ' <span class="etq pronto">Provisional</span>' : '') + '</strong>' + (puedeP('clientes', 'EDITAR') ? lapiz('vEditarCli', 'Editar datos del cliente') : '') + '</div>' +
           (cl.saldo !== undefined ? '<div id="vSaldoCli">' + lineaSaldo(cl) + '</div>' + (fresca ? '<div class="sub mini">' + fresca + '</div>' : '') : '<div class="sub">' + esc(textoCredito(cl)) + '</div>') +
           '<div class="sub">' + [Number(cl.dias) > 0 && cl.estado !== 'PROVISIONAL' ? esc(cl.dias) + ' días de crédito' : '', cl.descuento ? 'descuento guardado ' + esc(cl.descuento) + ' %' : '', cl.telefono ? 'tel. ' + esc(cl.telefono) : 'sin teléfono'].filter(Boolean).join(' · ') + '</div>' +
           '<button type="button" class="enlace" id="vCambiarCli">Cambiar cliente</button></div>';
@@ -6419,7 +6910,7 @@
         if (ed) ed.onclick = function () { formCliente(cl, { alGuardar: function () { if (vigente(gen)) { pintarCliente(); pintarLineas(); } } }); };
         document.getElementById('vCambiarCli').onclick = function () { c.cliente_id = ''; c.guardar = false; guardarCarrito(); pintarCliente(); pintarLineas(); };
       } else {
-        box.innerHTML = '<input id="vCliBus" type="search" autocomplete="off" placeholder="Buscar cliente (nombre, RFC o teléfono)" aria-label="Buscar cliente">' +
+        box.innerHTML = '<input id="vCliBus" type="search" autocomplete="off" placeholder="Cliente: nombre, RFC o teléfono" aria-label="Buscar cliente">' +
           '<ul class="lista sugerencias" id="vCliSug"></ul>' +
           '<div class="acciones">' + (esPedido ? '' : '<span class="sub">Sin cliente = venta de mostrador (contado).</span>') +
           (puedeP('clientes', 'EDITAR') ? '<button type="button" class="btn-chico" id="vCliNuevo">+ Cliente nuevo</button>' : '') + '</div>';
@@ -6472,28 +6963,31 @@
         var lotes = lotesEn(c.ubicacion_id, l.producto_id);
         var x = rev.porLinea[i] || {};
         var lib = c.clase ? libresPara(c.ubicacion_id, l.producto_id, apartaDe(c)) : null;
-        return '<li class="renglon' + (x.error ? ' falta' : '') + '" data-i="' + i + '"><div class="mov-cab"><strong>' + esc(p.nombre) + etqControlado(p) + (p.presentacion ? ' <span class="sub">' + esc(p.presentacion) + '</span>' : '') + '</strong><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar">×</button></div>' +
-          '<div class="fila">' +
-          (pc > 1 ? '<div><label>Unidad</label><select data-campo="unidad"><option value="PIEZA"' + (l.unidad === 'PIEZA' ? ' selected' : '') + '>Pieza</option><option value="CAJA"' + (l.unidad === 'CAJA' ? ' selected' : '') + '>Caja de ' + pc + '</option></select></div>' : '') +
-          '<div><label>Cantidad</label><input data-campo="cantidad" type="number" min="1" step="1" inputmode="numeric" value="' + esc(l.cantidad) + '"></div>' +
-          '<div><label>Precio</label><input data-campo="precio" type="number" min="0" step="0.01" inputmode="decimal" value="' + esc(l.precio) + '"></div></div>' +
-          '<div class="sub">Lista ' + esc(dinero(precioLista(p, l.unidad))) + (minimoDe(p, l.unidad) ? ' · mínimo ' + esc(dinero(minimoDe(p, l.unidad))) : '') +
-          ' · importe <b>' + esc(dinero(redondo((Number(l.precio) || 0) * (Number(l.cantidad) || 0)))) + '</b>' +
-          (lib ? ' · libres: ' + (c.clase === 'F' ? lib.F + ' para facturar' : (lib.F + lib.NF)) : '') + '</div>' +
-          (esPedido ? '' : '<label>Lote</label><select data-campo="lote_id"><option value="">Automático (primero el que caduca antes)</option>' + lotes.map(function (e) {
+        return '<li class="renglon carta-venta' + (x.error ? ' falta' : '') + '" data-i="' + i + '"><div class="cv-cab">' + mosaico(p) + '<div class="cv-nombre"><strong>' + esc(p.nombre) + '</strong>' + (p.presentacion ? '<span class="sub">' + esc(p.presentacion) + '</span>' : '') + etqControlado(p) + '</div><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar ' + esc(p.nombre) + '">' + ico('x') + '</button></div>' +
+          (pc > 1 ? '<select data-campo="unidad" aria-label="Unidad"><option value="PIEZA"' + (l.unidad === 'PIEZA' ? ' selected' : '') + '>Por pieza</option><option value="CAJA"' + (l.unidad === 'CAJA' ? ' selected' : '') + '>Por caja de ' + pc + '</option></select>' : '') +
+          '<div class="cv-cuenta">' + htmlPasos(i, l, p.nombre) + '<b class="cv-importe">' + esc(dinero(redondo((Number(l.precio) || 0) * (Number(l.cantidad) || 0)))) + '</b></div>' +
+          (precioAbierto === l ? htmlEditarPrecio(i, l, p) : '<div class="cv-abajo"><span>' + (lib ? 'Libres: ' + (c.clase === 'F' ? lib.F + ' para facturar' : (lib.F + lib.NF)) : '') + '</span>' + htmlPrecio(i, l, p) + '</div>') +
+          htmlAvisosRenglon(i, x) + (x.traer ? '<button type="button" class="btn-chico" data-traigo="' + i + '">Sí lo traigo</button>' : '') +
+          (esPedido ? '' : '<div class="cv-lote"><span>Lote</span><select data-campo="lote_id" aria-label="Lote"><option value="">Automático (caduca antes)</option>' + lotes.map(function (e) {
             return '<option value="' + esc(e.lote_id) + '"' + (l.lote_id === e.lote_id ? ' selected' : '') + '>Lote ' + esc(e.lote) + ' · cad. ' + esc(fechaDMA(e.caducidad) || 's/f') + '</option>';
-          }).join('') + '</select>') +
-          (x.error ? '<div class="error-txt">' + esc(x.error) + '</div>' : '') + (x.aviso ? '<div class="nota-caja">' + esc(x.aviso) + '</div>' : '') +
-          (x.segunda ? '<button type="button" class="btn-chico" data-segunda="' + i + '">Pasar ' + x.segunda + (x.segunda === 1 ? ' pieza' : ' piezas') + ' a otra nota sin factura</button>' : '') +
-          (x.traer ? '<button type="button" class="btn-chico" data-traigo="' + i + '">Sí lo traigo</button>' : '') + '</li>';
+          }).join('') + '</select></div>') + '</li>';
       }).join('');
-      document.getElementById('vTotal').innerHTML = c.lineas.length ? 'Total: <b>' + esc(dinero(rev.total)) + '</b> <span class="sub">(IVA incluido)</span>' + ((c.segunda || []).length ? '<div class="sub">Después sigue otra nota sin factura con ' + (c.segunda.length === 1 ? '1 producto' : c.segunda.length + ' productos') + '.</div>' : '') : '<span class="sub">Busca o escanea productos para agregarlos.</span>';
+      document.getElementById('vTotal').innerHTML = c.lineas.length ? '<span class="sub">Total, IVA incluido</span><b>' + esc(dinero(rev.total)) + '</b>' : '<span class="sub">Busca o escanea productos para agregarlos.</span>';
+      document.getElementById('vCobro').classList.toggle('vacio', !c.lineas.length);
       var err = document.getElementById('vErrores');
       var faltan = [];
       if (!c.clase) faltan.push('Dinos si el cliente quiere factura.');
       if (esPedido && !c.cliente_id) faltan.push('Elige el cliente del pedido.');
+      // v15: junto al aviso de abajo, el botón que lo resuelve. Antes de tocar Guardar solo se dice lo de los productos.
+      var malo = -1;
+      rev.porLinea.some(function (x, i) { if (x.error && !x.controlado) { malo = i; return true; } return false; });
+      var xm = malo < 0 ? null : rev.porLinea[malo], pm = xm ? productoPorId(c.lineas[malo].producto_id) || {} : null;
+      var otros = rev.errores.length - rev.porLinea.filter(function (x) { return x.error; }).length, delCredito = otros > 0 ? rev.errores.slice(-otros) : [];
+      var textos = delCredito.concat(c.lineas.length && intento ? faltan : []);
+      err.innerHTML = (xm && !xm.controlado ? '<div class="alerta" role="alert"><p>' + ico('revisar') + '<span><b>' + esc(pm.nombre) + '</b> ' + esc(xm.error) + '</span></p>' + (xm.segunda ? botonSegunda(malo, xm.segunda) : '') + '</div>' : '') +
+        (textos.length ? '<div class="alerta" role="alert"><p>' + ico('revisar') + '<span>' + esc(textos.join(' ')) + '</span></p></div>' : '') +
+        ((c.segunda || []).length ? '<p class="cobro-otra">Después sigue otra nota sin factura con ' + cuantas(c.segunda.length, 'producto') + '.</p>' : '');
       if (esPedido) avisoCreditoPedido(rev.total);
-      err.textContent = rev.errores.concat(c.lineas.length ? faltan : []).join(' ');
       pintarPago(rev);
       pintarAutorizacion();
       Array.prototype.forEach.call(ul.querySelectorAll('li.renglon'), function (li) {
@@ -6504,22 +6998,33 @@
             if (!l) return;
             var campo = el.dataset.campo;
             if (campo === 'unidad') { l.unidad = el.value; var p = productoPorId(l.producto_id); if (p) l.precio = precioConDescuento(p, l.unidad, c.descuento); }
+            else if (campo === 'precio') return; // v15: solo con el botón "Cambiar precio"
             else if (campo === 'cantidad') l.cantidad = Math.max(0, Math.floor(Number(el.value) || 0));
-            else if (campo === 'precio') l.precio = redondo(el.value);
             else l[campo] = el.value;
             guardarYRepintar();
           };
         });
         li.querySelector('[data-quitar]').onclick = function () { c.lineas.splice(i, 1); guardarYRepintar(); };
-        var bs = li.querySelector('[data-segunda]'), bt = li.querySelector('[data-traigo]');
-        if (bs) bs.onclick = function () { pasarASegunda(c, i, rev.porLinea[i].segunda); guardarYRepintar(); avisar('Al guardar esta nota se abre la otra, sin factura, para cobrarla aparte.'); };
+        var bt = li.querySelector('[data-traigo]');
+        li.querySelector('[data-menos]').onclick = function () { paso(i, -1); };
+        li.querySelector('[data-mas]').onclick = function () { paso(i, 1); };
         if (bt) bt.onclick = function () { siLoTraigo(c.lineas[i], rev.porLinea[i].traer, guardarYRepintar); };
       });
+      // El mismo botón sale en el renglón y junto al aviso de abajo.
+      Array.prototype.forEach.call(caja.querySelectorAll('[data-segunda]'), function (b) {
+        b.onclick = function () { var i = Number(b.dataset.segunda); pasarASegunda(c, i, rev.porLinea[i].segunda); guardarYRepintar(); avisar('Al guardar esta nota se abre la otra, sin factura, para cobrarla aparte.'); };
+      });
+      conectarPrecio(ul, c, pintarLineas, esPedido);
+    }
+    function paso(i, d) {
+      var l = c.lineas[i]; if (!l) return;
+      l.cantidad = Math.max(1, (Number(l.cantidad) || 0) + d); guardarYRepintar();
+      var b = document.querySelector('#vLineas [data-' + (d > 0 ? 'mas' : 'menos') + '="' + i + '"]'); if (b) b.focus({ preventScroll: true });
     }
 
     /** v13: en un pedido el crédito solo se avisa: entre hoy y la entrega puede pagar. */
     function avisoCreditoPedido(total) {
-      var x = document.getElementById('vTotal'), cl = clientePorId(c.cliente_id), k = cl && cl.saldo !== undefined ? creditoDe(cl) : null;
+      var x = document.getElementById('vErrores'), cl = clientePorId(c.cliente_id), k = cl && cl.saldo !== undefined ? creditoDe(cl) : null;
       if (!k || !total || k.sin) return;
       var t = k.solo ? 'Hoy este cliente es de ' + k.solo + ': al entregar tendrá que pagarlo.' : (total > k.disponible + 0.005 ? 'Hoy le faltarían ' + dinero(redondo(total - Math.max(0, k.disponible))) + ' de crédito: al entregar tendrá que pagar o dar anticipo.' : '');
       if (t) x.innerHTML += '<div class="nota-caja">' + esc(t) + ' El pedido sí se puede guardar.</div>';
@@ -6555,21 +7060,7 @@
       document.getElementById('vFormaPagoBox').classList.toggle('oculto', c.forma === 'CONTADO' ? (faltaPagar <= 0 && rev.total > 0) : false);
     }
 
-    /** v13: precios abajo del mínimo: pedir permiso, esperar respuesta o decir quién autorizó. */
-    function pintarAutorizacion() {
-      var box = document.getElementById('vAut'), bajas = esPedido ? [] : lineasBajas(c);
-      if (!box) return;
-      if (!bajas.length) { box.innerHTML = ''; return; }
-      var a = c.aut, ok = autCubre(c, bajas);
-      if (ok) box.innerHTML = '<div class="nota-caja bien">' + (a.via === 'PROPIA' ? 'Tú autorizas vender abajo del mínimo. Queda registrado.' : (a.via === 'CODIGO' ? 'Precio autorizado con código.' : 'Precio autorizado por ' + esc(a.resolvio) + '.')) + '</div>';
-      else if (a && a.via === 'APP' && a.estado === 'PENDIENTE') box.innerHTML = '<div class="nota-caja">Esperando a que autoricen el precio' + (a.avisa_a && a.avisa_a.length ? ' (' + esc(a.avisa_a.join(', ')) + ')' : '') + '… <button type="button" class="enlace" id="vAutOtra">Cambiar solicitud</button></div>';
-      else box.innerHTML = '<div class="nota-caja">' + (a && a.estado === 'RECHAZADA' ? esc(a.resolvio) + ' no autorizó ese precio' + (a.nota ? ': ' + esc(a.nota) : '') + '. ' : 'Hay precios abajo del mínimo. ') +
-        ((dv().autoriza || {}).minimo ? '<button type="button" class="btn-chico" id="vAutYo">Vender así (yo autorizo)</button>' : '<button type="button" class="btn-chico" id="vAutPedir">Pedir autorización</button>') + '</div>';
-      var b;
-      if ((b = document.getElementById('vAutPedir')) || (b = document.getElementById('vAutOtra'))) b.onclick = function () { pedirAutorizacion(c, function () { if (vigente(gen)) pintarLineas(); }); };
-      if ((b = document.getElementById('vAutYo'))) b.onclick = function () { c.aut = { via: 'PROPIA', texto: autTexto(bajas) }; guardarYRepintar(); };
-      vigilarAutorizacion(c, gen, function () { sinInterrumpir(function () { if (document.getElementById('vAut')) pintarLineas(); }); });
-    }
+    function pintarAutorizacion() { cajaAutorizacion(document.getElementById('vAut'), c, gen, function () { if (vigente(gen)) pintarLineas(); }, function () { sinInterrumpir(function () { if (document.getElementById('vAut')) pintarLineas(); }); }); }
 
     function sugerirProductos() {
       var q = document.getElementById('vBus').value.trim();
@@ -6578,7 +7069,7 @@
       var lista = buscarProductos(q).filter(function (p) { return p.activo === 'SI'; }).slice(0, 8);
       ul.innerHTML = lista.map(function (p) {
         var lib = libresPara(c.ubicacion_id, p.id, apartaDe(c));
-        return '<li class="clic" data-p="' + esc(p.id) + '"><strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + ' <span class="sub">' + (p.presentacion ? esc(p.presentacion) + ' · ' : '') + esc(dinero(p.precio_general)) + ' · hay ' + (lib.F + lib.NF) + '</span></li>';
+        return '<li class="clic con-tipo" data-p="' + esc(p.id) + '">' + mosaico(p) + '<span><strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + ' <span class="sub">' + (p.presentacion ? esc(p.presentacion) + ' · ' : '') + esc(dinero(p.precio_general)) + ' · hay ' + (lib.F + lib.NF) + '</span></span></li>';
       }).join('') || '<li class="sub">Ningún producto con eso.</li>';
       Array.prototype.forEach.call(ul.querySelectorAll('li[data-p]'), function (li) {
         li.onclick = function () {
@@ -6656,7 +7147,7 @@
         b.onclick = function () { c.forma = b.dataset.forma; guardarCarrito(); apVender(caja, gen, st); };
       });
       Array.prototype.forEach.call(document.querySelectorAll('#vFormaPago button'), function (b) {
-        b.onclick = function () { c.forma_pago = b.dataset.fp; guardarCarrito(); Array.prototype.forEach.call(document.querySelectorAll('#vFormaPago button'), function (x) { x.classList.toggle('activo', x === b); }); pintarPago(revisarCarrito(c)); };
+        b.onclick = function () { c.forma_pago = b.dataset.fp; guardarCarrito(); Array.prototype.forEach.call(document.querySelectorAll('#vFormaPago button'), function (x) { x.classList.toggle('activo', x === b); x.setAttribute('aria-pressed', x === b); }); pintarPago(revisarCarrito(c)); };
       });
       document.getElementById('vPagado').onchange = function () { c.pagado = this.value; guardarYRepintar(); };
     } else {
@@ -6686,6 +7177,7 @@
     if ((b = document.getElementById('vSoltar'))) b.onclick = function () { c.pedido_id = ''; c.pedido_folio = ''; c.pedido_ub = ''; c.pedido_pagado = 0; c.pedido_aparta = null; guardarCarrito(); apVender(caja, gen, st); };
     if ((b = document.getElementById('vVaciar'))) b.onclick = function () { estado.carrito = carritoNuevo(puedeP('ventas', 'EDITAR') ? 'venta' : 'pedido'); guardarCarrito(); apVender(caja, gen, st); };
     document.getElementById('vGuardarVenta').onclick = function () {
+      intento = true; pintarLineas();
       guardarVentaDe(c, { boton: this, gen: gen, repintar: pintarLineas, alTerminar: function () { if (vigente(gen)) apVender(caja, gen, st); } });
     };
 
@@ -6746,7 +7238,7 @@
         folio: folio, fecha_tel: horaTelefono(), nota: c.nota || '', pedido_id: c.pedido_id || '' };
       if (cl && c.guardar && c.descuento.tipo === 'pct') { datos.guardar_descuento = true; datos.descuento_cliente = c.descuento.pct; }
       if (datos.forma_pago === 'TRANSFERENCIA' && comp.rastreo) datos.rastreo = comp.rastreo;
-      if (lineasBajas(c).length && c.aut) {
+      if (porAutorizar(c).length && c.aut) {
         if (c.aut.via === 'APP') datos.autorizacion_id = c.aut.id;
         else if (c.aut.via === 'CODIGO') { datos.aut_codigo = c.aut.codigo; datos.aut_bloque = c.aut.bloque; }
         else datos.autorizo_abajo = true;
@@ -6818,6 +7310,13 @@
   // ---------- clientes ----------
 
   /** Alta o cambio de cliente. Con permiso de crédito, también condición, días, límite y confirmar. */
+  /** v15: rutas que ya se usan en los clientes, en orden. */
+  function rutasClientes() {
+    var v = {};
+    (dv().clientes || []).forEach(function (c) { if (c.ruta && !v[normal(c.ruta)]) v[normal(c.ruta)] = c.ruta; });
+    return Object.keys(v).sort().map(function (k) { return v[k]; });
+  }
+
   function formCliente(cl, op) {
     op = op || {};
     var credito = puedeP('credito', 'EDITAR');
@@ -6827,13 +7326,15 @@
     var cuerpo = ventana({
       titulo: cl ? 'Editar cliente' : 'Cliente nuevo',
       html: '<form id="fCli">' +
-        (!cl && !credito ? '<p class="sub">Queda como provisional (solo contado) hasta que el administrador confirme su crédito.</p>' : '') +
+        (!cl && !credito ? '<p class="sub">Queda como provisional (solo contado) hasta que Dirección confirme su crédito.</p>' : '') +
         '<label for="clNombre">Nombre <span class="obligatorio">*</span></label><input id="clNombre" name="nombre" maxlength="120" required value="' + esc(cl ? cl.nombre : op.nombre || '') + '"' + gris + '>' +
         '<div class="fila"><div><label for="clTel">Teléfono (WhatsApp)</label><input id="clTel" name="telefono" type="tel" inputmode="tel" maxlength="20" value="' + esc(cl ? cl.telefono : '') + '"></div>' +
         '<div><label for="clRfc">RFC (opcional)</label><input id="clRfc" name="rfc" maxlength="13" autocapitalize="characters" value="' + esc(cl ? cl.rfc : '') + '"></div></div>' +
         '<p class="sub">Sin RFC, se factura a público en general.</p>' +
+        '<label for="clRuta">Ruta</label><input id="clRuta" name="ruta" maxlength="40" list="dlRutas" autocomplete="off" placeholder="Ej. Centro" value="' + esc(cl ? cl.ruta || '' : '') + '"><datalist id="dlRutas">' + rutasClientes().map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+        '<label for="clUbi">Ubicación</label><input id="clUbi" name="ubicacion" maxlength="200" placeholder="Dirección o referencia" value="' + esc(cl ? cl.ubicacion || '' : '') + '">' +
         '<label for="clDesc">Descuento guardado (%)</label><input id="clDesc" name="descuento" type="number" min="0" max="100" step="0.5" inputmode="decimal" value="' + esc(cl ? cl.descuento || 0 : 0) + '"' + gris + '>' +
-        (cl && !credito ? '<div class="fila"><div><label for="clDiasG">Días de crédito</label><input id="clDiasG" class="gris" readonly value="' + esc(cl.dias || 0) + '"></div><div><label for="clLimG">Límite de crédito</label><input id="clLimG" class="gris" readonly value="' + esc(Number(cl.limite) > 0 ? dinero(cl.limite) : 'Sin límite') + '"></div></div><p class="sub">Lo que está en gris lo cambia el administrador.</p>' : '') +
+        (cl && !credito ? '<div class="fila"><div><label for="clDiasG">Días de crédito</label><input id="clDiasG" class="gris" readonly value="' + esc(cl.dias || 0) + '"></div><div><label for="clLimG">Límite de crédito</label><input id="clLimG" class="gris" readonly value="' + esc(Number(cl.limite) > 0 ? dinero(cl.limite) : 'Sin límite') + '"></div></div><p class="sub">Lo que está en gris lo cambia Dirección.</p>' : '') +
         (credito ? '<details class="sub-panel" open><summary>Crédito</summary>' +
           '<label for="clCond">Condición</label><select id="clCond" name="condicion_id">' + opciones(conds.map(function (x) { return { valor: x.id, texto: x.nombre }; }), cl ? cl.condicion_id : (conds[0] || {}).id, '') + '</select>' +
           '<div class="fila"><div><label for="clDias">Días de crédito</label><input id="clDias" name="dias_credito" type="number" min="0" max="365" step="1" inputmode="numeric" value="' + esc(cl ? cl.dias : '') + '"></div>' +
@@ -6886,7 +7387,7 @@
       d.id_propuesto = 'CL-' + nuevoClienteId().slice(2);
       guardarOEncolar('guardarCliente', d, 'Cliente nuevo', 'envio_id').then(function (x) {
         if (x.r) return listo(x.r);
-        listo({ id: d.id_propuesto, nombre: d.nombre.trim(), rfc: (d.rfc || '').toUpperCase(), telefono: tel.slice(-10), estado: credito && d.confirmar ? 'CONFIRMADO' : 'PROVISIONAL',
+        listo({ id: d.id_propuesto, nombre: d.nombre.trim(), rfc: (d.rfc || '').toUpperCase(), telefono: tel.slice(-10), ruta: d.ruta.trim(), ubicacion: d.ubicacion.trim(), estado: credito && d.confirmar ? 'CONFIRMADO' : 'PROVISIONAL',
           dias: credito ? Number(d.dias_credito) || 0 : 0, limite: credito ? Number(d.limite) || 0 : 0, descuento: Number(d.descuento) || 0, vencido_ok: 'NO', activo: 'SI', saldo: 0, vencido: 0 }, true);
       }).catch(function (e) {
         enviando(b, false);
@@ -6907,19 +7408,20 @@
   }
 
   function apClientes(caja, gen, st) {
-    var editar = puedeP('clientes', 'EDITAR');
+    var editar = puedeP('clientes', 'EDITAR'), rutas = rutasClientes();
     caja.innerHTML = '<div class="panel"><input id="clBus" type="search" autocomplete="off" placeholder="Buscar cliente" aria-label="Buscar cliente" value="' + esc(st.qc || '') + '">' +
+      (rutas.length ? '<label for="clFRuta">Ruta</label><select id="clFRuta">' + opciones(rutas.map(function (x) { return { valor: normal(x), texto: x }; }).concat([{ valor: '-', texto: 'Sin ruta' }]), st.ruta || '', 'Todas las rutas') + '</select>' : '') +
       '<div class="acciones">' + (editar ? '<button type="button" class="btn-chico" id="clNuevo">+ Cliente nuevo</button>' : '') +
       (puedeP('credito', 'EDITAR') ? '<button type="button" class="btn-chico" id="clConds">Condiciones de crédito</button>' : '') +
       '<button type="button" class="btn-chico" id="clProv">' + (st.prov ? 'Ver todos' : 'Solo provisionales') + '</button></div></div>' +
       '<ul class="lista" id="clLista"></ul><div id="clMas"></div>';
     function pintar() {
       if (!vigente(gen)) return;
-      var lista = clientesQue(document.getElementById('clBus').value).filter(function (c) { return (!st.prov || c.estado === 'PROVISIONAL'); });
+      var lista = clientesQue(document.getElementById('clBus').value).filter(function (c) { return (!st.prov || c.estado === 'PROVISIONAL') && (!st.ruta || (st.ruta === '-' ? !c.ruta : normal(c.ruta) === st.ruta)); });
       listaPorBloques(document.getElementById('clLista'), document.getElementById('clMas'), lista, function (c) {
         var s = saldoCliente(c);
         return '<li class="clic" data-cli="' + esc(c.id) + '"><strong>' + esc(c.nombre) + '</strong>' + (c.estado === 'PROVISIONAL' ? ' <span class="etq pronto">Provisional</span>' : '') +
-          (c.activo === 'NO' ? ' <span class="etq">Inactivo</span>' : '') + '<div class="sub">' + esc(textoCredito(c)) + (c.telefono ? ' · ' + esc(c.telefono) : '') + '</div>' +
+          (c.activo === 'NO' ? ' <span class="etq">Inactivo</span>' : '') + '<div class="sub">' + esc(textoCredito(c)) + (c.telefono ? ' · ' + esc(c.telefono) : '') + (c.ruta ? ' · Ruta ' + esc(c.ruta) : '') + '</div>' +
           (c.saldo !== undefined ? '<div class="cant"><span>Debe: <b>' + esc(dinero(s.saldo)) + '</b></span>' + (s.vencido > 0 ? '<span class="error-txt">Vencido: <b>' + esc(dinero(s.vencido)) + '</b></span>' : '') + '</div>' : '') + '</li>';
       }, 'No hay clientes con ese filtro.', function () {
         Array.prototype.forEach.call(document.querySelectorAll('#clLista li[data-cli]'), function (li) {
@@ -6929,6 +7431,7 @@
     }
     estado.repintar = pintar;
     document.getElementById('clBus').oninput = function () { recordar({ qc: this.value }); pintar(); };
+    if (document.getElementById('clFRuta')) document.getElementById('clFRuta').onchange = function () { st.ruta = this.value; recordar({ ruta: st.ruta }); pintar(); };
     document.getElementById('clProv').onclick = function () { st.prov = !st.prov; recordar({ prov: st.prov }); apClientes(caja, gen, st); };
     var b;
     if ((b = document.getElementById('clNuevo'))) b.onclick = function () { formCliente(null, { alGuardar: function () { pintar(); } }); };
@@ -6945,6 +7448,7 @@
       titulo: c.nombre,
       html: (puedeP('clientes', 'EDITAR') ? '<div class="lapiz-der">' + lapiz('fcEditar', 'Editar datos del cliente') + '</div>' : '') + '<div class="sub">' + esc(textoCredito(c)) + (c.rfc ? ' · RFC ' + esc(c.rfc) : ' · sin RFC') + (c.telefono ? ' · tel. ' + esc(c.telefono) : ' · sin teléfono') +
         (c.descuento ? ' · descuento ' + esc(c.descuento) + ' %' : '') + '</div>' +
+        (c.ruta || c.ubicacion ? '<div class="sub">' + [c.ruta ? 'Ruta: <b>' + esc(c.ruta) + '</b>' : '', c.ubicacion ? esc(c.ubicacion) : ''].filter(Boolean).join(' · ') + '</div>' : '') +
         '<div id="fcCuenta">' + (verCuenta ? '<p>Cargando estado de cuenta…</p>' : '') + '</div>' +
         '<div class="acciones">' +
         (puedeP('ventas', 'EDITAR') ? '<button type="button" class="btn-chico" id="fcVender">Vender</button>' : '') +
@@ -7352,7 +7856,7 @@
         '<ul class="lista">' + (v.sin_renglones ? '<li class="sub">Cargando productos…</li>' : '') + v.renglones.map(function (x) {
           return '<li class="mov"><div class="mov-cab"><strong>' + esc(x.nombre) + '</strong><span>' + esc(dinero(x.importe)) + '</span></div>' +
             '<div class="sub">' + esc(x.cantidad) + ' ' + esc(unidadTxt(x.unidad, x.cantidad)) + ' × ' + esc(dinero(x.precio)) + (x.descuento ? ' (−' + esc(x.descuento) + ' %)' : '') + (v.clase === 'F' && x.iva ? ' · IVA ' + esc(textoIva(x.iva)) : '') +
-            (x.devueltas ? ' · devueltas ' + esc(x.devueltas) + ' piezas' : '') + (x.faltaron ? (x.trae ? ' · ' + esc(x.faltaron) + ' las traía el vendedor (Almacén lo aclara)' : ' · faltaron ' + esc(x.faltaron) + ' piezas') : '') + '</div>' +
+            (x.devueltas ? ' · devueltas ' + esc(x.devueltas) + ' piezas' : '') + (x.faltaron ? (x.trae ? ' · ' + esc(x.faltaron) + ' las traía el vendedor (falta aclararlo)' : ' · faltaron ' + esc(x.faltaron) + ' piezas') : '') + '</div>' +
             (x.lotes.length ? '<div class="sub">' + x.lotes.map(function (l) { return 'Lote ' + esc(l.lote) + ': ' + [l.F ? l.F + (l.F === 1 ? ' facturada' : ' facturadas') : '', l.NF ? l.NF + ' sin factura' : ''].filter(Boolean).join(' y '); }).join(' · ') + '</div>' : '') + '</li>';
         }).join('') + '</ul>' +
         '<p><strong>Total ' + esc(dinero(v.total)) + '</strong>' + (v.devuelto ? ' · devuelto ' + esc(dinero(v.devuelto)) + ' · queda en <strong>' + esc(dinero(v.neto)) + '</strong>' : '') + ' · ' + esc(CLASE_TXT[v.clase] || '') + ' · ' + (v.forma === 'CREDITO' ? 'Crédito' + (v.vence ? ', vence ' + esc(fechaHora(v.vence)) : '') + (v.pagado > 0 ? ' · anticipo ' + esc(dinero(v.pagado)) : '') : 'Contado' + (v.forma_pago ? ' · ' + esc(nombreMetodo(v.forma_pago)) : '')) +
@@ -7366,7 +7870,7 @@
         (editar ? '<div class="acciones">' + (v.clase === 'NF' && !pendiente ? '<button type="button" class="btn-chico" id="dnFactura">Ahora sí quiere factura</button>' : '') + (v.puede_cancelar ? '<button type="button" class="btn-chico" id="dnCancelar">Cancelar venta</button>' :
           (pendiente ? '' : '<button type="button" class="btn-chico" id="dnPedirCancelar">Pedir cancelación</button>')) +
           (pendiente ? '' : '<button type="button" class="btn-chico" id="dnDevolver">Pedir devolución</button>') + '</div>' +
-          (!v.puede_cancelar ? '<p class="sub">Pasadas ' + esc(dv().horas_cancelar || 24) + ' horas, la cancelación la aprueba el administrador.</p>' : '') : '');
+          (!v.puede_cancelar ? '<p class="sub">Pasadas ' + esc(dv().horas_cancelar || 24) + ' horas, la cancelación la aprueba Dirección.</p>' : '') : '');
       if (!v.sin_renglones) conectarBotonesNota(n, tel);
       var b;
       if ((b = document.getElementById('dnCaptura'))) b.onclick = function () { verCaptura(tr.id); };
@@ -7379,8 +7883,8 @@
       if ((b = document.getElementById('dnCancelar'))) b.onclick = function () { pedirMotivo('Cancelar la nota ' + v.folio, 'La mercancía regresa a ' + v.ubicacion + '.', 'Cancelar venta', false, function (motivo) {
         return llamar('cancelarVenta', { id: v.id, motivo: motivo }).then(function (r) { avisar('Venta ' + v.folio + ' cancelada.' + regresarTexto(r)); cargarExistencias(true).catch(function () {}); cargarDatosVentas().catch(function () {}); if (alCambiar) alCambiar(); });
       }); };
-      if ((b = document.getElementById('dnPedirCancelar'))) b.onclick = function () { pedirMotivo('Pedir cancelación de ' + v.folio, 'El administrador la revisa y la aprueba.', 'Pedir cancelación', true, function (motivo) {
-        return llamar('solicitar', { venta_id: v.id, tipo: 'CANCELAR', motivo: motivo }).then(function () { avisar('Solicitud enviada al administrador.'); if (alCambiar) alCambiar(); });
+      if ((b = document.getElementById('dnPedirCancelar'))) b.onclick = function () { pedirMotivo('Pedir cancelación de ' + v.folio, 'Dirección la revisa y la aprueba.', 'Pedir cancelación', true, function (motivo) {
+        return llamar('solicitar', { venta_id: v.id, tipo: 'CANCELAR', motivo: motivo }).then(function () { avisar('Solicitud enviada a Dirección.'); if (alCambiar) alCambiar(); });
       }); };
       if ((b = document.getElementById('dnDevolver'))) b.onclick = function () { pedirDevolucion(v, alCambiar); };
     }
@@ -7406,7 +7910,7 @@
     var cl = clientePorId(v.cliente_id), elegido = v.cliente_id || '';
     var falta = !v.cliente_id || !(cl ? cl.rfc : v.rfc);
     cerrarVentana(false, function () {
-      var cuerpo = ventana({ titulo: 'Factura de la nota ' + v.folio, html: '<form id="fQf"><p class="sub">Si todo salió de lo facturado, pasa directo a Por facturar. Si no, el administrador lo revisa.</p>' +
+      var cuerpo = ventana({ titulo: 'Factura de la nota ' + v.folio, html: '<form id="fQf"><p class="sub">Si todo salió de lo facturado, pasa directo a Por facturar. Si no, Dirección lo revisa.</p>' +
         (!v.cliente_id ? '<label for="qfCli">Cliente</label><input id="qfCli" type="search" autocomplete="off" placeholder="Buscar cliente"><ul class="lista sugerencias" id="qfSug"></ul>' : '<p><strong>' + esc(v.cliente) + '</strong></p>') +
         '<div id="qfRfcBox" class="' + (falta && v.cliente_id ? '' : 'oculto') + '"><label for="qfRfc">RFC <span class="obligatorio">*</span></label><input id="qfRfc" maxlength="13" autocapitalize="characters" autocomplete="off"><p class="sub">Se guarda en la ficha del cliente.</p></div>' +
         '<div class="fila botones"><button type="button" class="btn sec" id="qfNo">Regresar</button><button type="submit" class="btn">Pedir factura</button></div></form>' });
@@ -7430,7 +7934,7 @@
         var b = this.querySelector('button[type=submit]'); enviando(b, true);
         llamar('quiereFactura', d).then(function (r) {
           if (cl && d.rfc) cl.rfc = d.rfc;
-          avisar(r.directo ? 'Listo: la nota ' + v.folio + ' ya está en Por facturar.' : 'Se le pidió al administrador: ' + r.razon);
+          avisar(r.directo ? 'Listo: la nota ' + v.folio + ' ya está en Por facturar.' : 'Se le pidió a Dirección: ' + r.razon);
           cerrarVentana(false, alCambiar);
         }).catch(function (e) { enviando(b, false); avisarError(e); });
       };
@@ -7493,7 +7997,7 @@
         porProducto[r.producto_id].quedan += quedan;
       });
       var ids = Object.keys(porProducto).filter(function (k) { return porProducto[k].quedan > 0; });
-      var cuerpo = ventana({ titulo: 'Pedir devolución de ' + v.folio, html: '<form id="fDev"><p class="sub">¿Cuántas piezas regresa el cliente? El administrador lo aprueba; al aprobarse, se le abona al cliente y el administrador dice si la mercancía vuelve a la venta o es merma.</p>' +
+      var cuerpo = ventana({ titulo: 'Pedir devolución de ' + v.folio, html: '<form id="fDev"><p class="sub">¿Cuántas piezas regresa el cliente? Dirección lo aprueba; al aprobarse, se le abona al cliente y Dirección dice si la mercancía vuelve a la venta o es merma.</p>' +
         '<ul class="lista">' + ids.map(function (k) {
           return '<li><strong>' + esc(porProducto[k].nombre) + '</strong><div class="sub">Se vendieron ' + porProducto[k].quedan + ' piezas</div><input type="number" min="0" max="' + porProducto[k].quedan + '" step="1" inputmode="numeric" value="0" data-prod="' + esc(k) + '" aria-label="Piezas que regresan"></li>';
         }).join('') + '</ul><label for="dvMot">Motivo <span class="obligatorio">*</span></label><input id="dvMot" maxlength="200" required>' +
@@ -7508,7 +8012,7 @@
         if (!m) return avisar('Escribe el motivo.', true);
         var b = this.querySelector('button[type=submit]'); enviando(b, true);
         llamar('solicitar', { venta_id: v.id, tipo: 'DEVOLVER', motivo: m, renglones: JSON.stringify(renglones) }).then(function () {
-          avisar('Solicitud de devolución enviada al administrador.');
+          avisar('Solicitud de devolución enviada a Dirección.');
           cerrarVentana(false, alCambiar);
         }).catch(function (e) { enviando(b, false); avisarError(e); });
       };
@@ -7525,7 +8029,7 @@
       '<div id="pdFaltan"></div><ul class="lista" id="pdLista"><li>Cargando…</li></ul>';
     function pintar(r) {
       if (!vigente(gen)) return;
-      document.getElementById('pdFaltan').innerHTML = r.faltantes.length ? '<div class="resurtir-sec"><div class="resurtir"><span>⚠ Faltan para pedidos</span> <span class="contador">' + r.faltantes.length + '</span></div>' +
+      document.getElementById('pdFaltan').innerHTML = r.faltantes.length ? '<div class="resurtir-sec"><div class="resurtir"><span class="con-ic">' + ico('revisar') + 'Faltan para pedidos</span> <span class="contador">' + r.faltantes.length + '</span></div>' +
         '<ul class="lista">' + r.faltantes.map(function (f) { return '<li><strong>' + esc(f.nombre) + '</strong><div class="sub">Faltan ' + esc(f.faltan) + ' piezas · ' + esc(f.pedidos.join(', ')) + '</div></li>'; }).join('') + '</ul></div>' : '';
       var lista = r.pedidos.filter(function (p) { return verTodos || p.estado === 'ABIERTO'; });
       document.getElementById('pdLista').innerHTML = lista.map(function (p) {
@@ -7653,7 +8157,7 @@
           return '<li><div class="mov-cab"><strong>' + esc(SOLICITUD_TXT[s.tipo] || s.tipo) + ' · ' + esc(s.folio) + '</strong><span>' + esc(dinero(s.total)) + '</span></div>' +
             '<div class="sub">' + esc(s.cliente || 'Mostrador') + ' · pidió ' + esc(s.solicita) + ' · ' + esc(fechaHora(s.fecha)) + '</div><div>Motivo: ' + esc(s.motivo) + '</div>' +
             (s.renglones.length ? '<ul class="sub">' + s.renglones.map(function (r) { return '<li>' + esc(cuantas(r.piezas, 'pieza')) + ' de ' + esc(r.nombre) + '</li>'; }).join('') + '</ul>' : '') +
-            (s.estado === 'PENDIENTE' ? (puedeP('aprobar', 'EDITAR') ? '<div class="acciones"><button type="button" class="btn-chico" data-fresco="1" data-aprobar="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-fresco="1" data-rechazar="' + esc(s.id) + '">Rechazar</button></div>' : '<div class="sub">Pendiente: la revisa el administrador.</div>')
+            (s.estado === 'PENDIENTE' ? (puedeP('aprobar', 'EDITAR') ? '<div class="acciones"><button type="button" class="btn-chico" data-fresco="1" data-aprobar="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-fresco="1" data-rechazar="' + esc(s.id) + '">Rechazar</button></div>' : '<div class="sub">Pendiente: la revisa Dirección.</div>')
               : '<div class="sub">' + esc(s.estado === 'APROBADA' ? 'Aprobada' : 'Rechazada') + (s.nota ? ': ' + esc(s.nota) : '') + '</div>') + '</li>';
         }).join('');
         Array.prototype.forEach.call(caja.querySelectorAll('[data-aprobar],[data-rechazar]'), function (b) {
@@ -7750,7 +8254,7 @@
     if (!cams.length) { caja.innerHTML = '<div class="panel"><p>No hay camionetas.</p></div>'; return; }
     var cam = cams.some(function (u) { return u.id === st.cam; }) ? st.cam : (propia || cams[0]).id;
     var dia = st.dia || hoyMas(0);
-    caja.innerHTML = '<div class="panel"><div class="fila"><div><label' + (soloMia ? '' : ' for="rtCam"') + '>Camioneta</label>' + (soloMia ? '<div class="fijo" id="rtCamFija"><strong>' + esc(nombreUbicacion(cam)) + '</strong> <span class="sub">(tu camioneta)</span></div>' : '<select id="rtCam">' + opciones(cams.map(function (u) { return { valor: u.id, texto: u.nombre }; }), cam) + '</select>') + '</div>' +
+    caja.innerHTML = '<div class="panel"><div class="fila que-ruta"><div><label' + (soloMia ? '' : ' for="rtCam"') + '>Camioneta</label>' + (soloMia ? '<div class="fijo" id="rtCamFija"><strong>' + esc(nombreUbicacion(cam)) + '</strong> <span class="sub">(tu camioneta)</span></div>' : '<select id="rtCam">' + opciones(cams.map(function (u) { return { valor: u.id, texto: u.nombre }; }), cam) + '</select>') + '</div>' +
       '<div><label for="rtDia">Día</label><input id="rtDia" type="date" value="' + esc(dia) + '"></div></div></div><div id="rtCuerpo"><p>Cargando…</p></div>';
     function pintar(r) {
       if (!vigente(gen)) return;
@@ -7766,7 +8270,7 @@
       var queda = {};
       ((estado.ex && estado.ex.filas) || []).forEach(function (e) { if (e.ubicacion_id === r.ubicacion_id) queda[e.producto_id] = (queda[e.producto_id] || 0) + e.F + e.NF; });
       var quedaIds = Object.keys(queda).filter(function (id) { return queda[id]; }).sort(function (a, b) { return ((productoPorId(a) || {}).nombre || '').localeCompare((productoPorId(b) || {}).nombre || ''); });
-      document.getElementById('rtCuerpo').innerHTML = '<div class="panel cierre"><div class="mov-cab"><span><strong>' + esc(r.ubicacion) + '</strong>' + (r.vendedor ? ' · ' + esc(r.vendedor) : '') + ' · ' + esc(fechaDMA(r.dia)) + '</span><button type="button" class="btn-chico" id="rtImprimir">🖨 Imprimir</button></div>' +
+      document.getElementById('rtCuerpo').innerHTML = '<div class="panel cierre"><div class="mov-cab"><span><strong>' + esc(r.ubicacion) + '</strong>' + (r.vendedor ? ' · ' + esc(r.vendedor) : '') + ' · ' + esc(fechaDMA(r.dia)) + '</span><button type="button" class="btn-chico" id="rtImprimir">' + ico('imprimir') + ' Imprimir</button></div>' +
         '<p class="debe">' + (r.efectivo_esperado < -0.005 ? (esPropia ? 'Pusiste ' : 'Puso ') + '<b>' + esc(dinero(-r.efectivo_esperado)) + '</b> de ' + (esPropia ? 'tu' : 'su') + ' bolsa' : (esPropia ? 'Debes entregar ' : 'Debe entregar ') + '<b>' + esc(dinero(r.efectivo_esperado)) + '</b>') + '</p>' + htmlCuentas(r, !esPropia) +
         (r.cerrado ? '<p class="sub">Así quedó al entregarlo: lo que pase después ya no lo cambia.</p>' : '') +
         (r.despues ? '<div class="nota-caja">' + (r.despues === 1 ? '1 nota o cobro de ese día se hizo' : r.despues + ' notas o cobros de ese día se hicieron') + ' después de entregar: ' + (r.despues === 1 ? 'va' : 'van') + ' en el siguiente cierre.' + (!recibida && esPropia ? ' Si todavía traes ese dinero contigo, toca "Corregir entrega" y entra en este.' : '') + '</div>' : '') +
@@ -7843,7 +8347,7 @@
   function apMes(caja, gen, st) {
     var mes = st.mes || hoyMas(0).slice(0, 7);
     caja.innerHTML = '<div class="panel"><label for="msMes">Mes</label><input id="msMes" type="month" value="' + esc(mes) + '">' +
-      '<p class="sub">Compara lo comprado con factura contra lo vendido con factura. Lo que salió de lo facturado en ventas sin factura se propone facturar a público en general. Lo revisa Administrativo; el criterio lo valida el contador.</p></div><div id="msCuerpo"><p>Cargando…</p></div>';
+      '<p class="sub">Compara lo comprado con factura contra lo vendido con factura. Lo que salió de lo facturado en ventas sin factura se propone facturar a público en general. Lo revisa Facturación; el criterio lo valida el contador.</p></div><div id="msCuerpo"><p>Cargando…</p></div>';
     function pintar(r) {
       if (!vigente(gen)) return;
       document.getElementById('msCuerpo').innerHTML = '<div class="panel">' +
@@ -7866,7 +8370,7 @@
         llamar('revisarCierreMes', d).then(function () { avisar(deshacer ? 'Se quitó la marca de revisado.' : 'Cierre de ' + mesTxt(r.mes) + ' revisado.'); cerrarVentana(false, cargar); }).catch(function (e) { enviando(boton, false); avisarError(e); });
       }
       if (b) b.onclick = function () {
-        confirmar('¿Marcar ' + mesTxt(r.mes) + ' como revisado?', '<p>Las notas de ese mes ya no pasarán solas a "Por facturar": si un cliente pide factura después, lo decide el administrador.</p>' + (r.sin_aclarar ? '<p class="error-txt">Todavía hay ' + r.sin_aclarar + ' por aclarar en Revisar.</p>' : ''), 'Marcar como revisado', function (boton) { marcar(boton, false); });
+        confirmar('¿Marcar ' + mesTxt(r.mes) + ' como revisado?', '<p>Las notas de ese mes ya no pasarán solas a "Por facturar": si un cliente pide factura después, lo decide Dirección.</p>' + (r.sin_aclarar ? '<p class="error-txt">Todavía hay ' + r.sin_aclarar + ' por aclarar en Revisar.</p>' : ''), 'Marcar como revisado', function (boton) { marcar(boton, false); });
       };
       if ((b = document.getElementById('msDeshacer'))) b.onclick = function () { confirmar('¿Quitar la marca de revisado?', '<p>El cierre de ' + mesTxt(r.mes) + ' vuelve a quedar pendiente.</p>', 'Quitar la marca', function (boton) { marcar(boton, true); }); };
     }
@@ -8412,7 +8916,7 @@
           return '<li><strong>' + esc(r.nombre) + '</strong><div class="sub">' + (r.lote ? 'Lote ' + esc(r.lote) + (r.caducidad ? ' · cad. ' + esc(fechaDMA(r.caducidad)) : '') + ' · ' : '') + esc(piezasTxt(r.cantidad, r)) +
             (verCostos && r.costo_unit ? ' · costo ' + esc(dinero(r.costo_unit)) + ' por pieza' : '') + '</div>' + (r.descripcion ? '<div class="sub">Factura: ' + esc(r.descripcion) + '</div>' : '') + '</li>';
         }).join('') + '</ul>' +
-        '<h3>PDF y fotos</h3><ul class="lista">' + ((e.archivos || []).map(function (a) { return '<li><button type="button" class="enlace" data-archivo="' + esc(a.id) + '">' + (a.tipo === 'PDF' ? '📄 ' : '🖼 ') + esc(a.nombre) + '</button> <span class="sub">' + esc(fechaHora(a.fecha)) + (a.usuario ? ' · ' + esc(a.usuario) : '') + '</span></li>'; }).join('') || '<li class="sub">Sin archivos.</li>') + '</ul>' +
+        '<h3>PDF y fotos</h3><ul class="lista">' + ((e.archivos || []).map(function (a) { return '<li><button type="button" class="enlace" data-archivo="' + esc(a.id) + '">' + (a.tipo === 'PDF' ? 'PDF: ' : 'Foto: ') + esc(a.nombre) + '</button> <span class="sub">' + esc(fechaHora(a.fecha)) + (a.usuario ? ' · ' + esc(a.usuario) : '') + '</span></li>'; }).join('') || '<li class="sub">Sin archivos.</li>') + '</ul>' +
         (puedeP('entradas', 'EDITAR') ? '<label for="deArchivo">Agregar PDF o foto</label><input id="deArchivo" type="file" multiple accept=".pdf,application/pdf,image/*"><div id="deSubir"></div>' : '') +
         '<div class="acciones">' + (e.estado === 'POR_RECIBIR' ? '<button type="button" class="btn-chico" id="deRecibir">Recibir y escanear</button>' : '') +
         (e.con_factura && e.sat_estado !== 'VIGENTE' && e.sat_estado !== 'CANCELADA' ? '<button type="button" class="btn-chico" id="deSat">Verificar con el SAT</button>' : '') +
@@ -8593,7 +9097,7 @@
 
   /** Botón grande: { id, texto, ayuda, ico, clase }. */
   function botonG(b) {
-    return '<button type="button" class="btn-g' + (b.clase ? ' ' + b.clase : '') + '" data-g="' + esc(b.id) + '"' + (b.apagado ? ' disabled' : '') + '>' + (b.ico ? '<span class="ico" aria-hidden="true">' + b.ico + '</span>' : '') +
+    return '<button type="button" class="btn-g' + (b.clase ? ' ' + b.clase : '') + '" data-g="' + esc(b.id) + '"' + (b.apagado ? ' disabled' : '') + '>' + (b.ico ? '<span class="ico" aria-hidden="true">' + ico(b.ico) + '</span>' : '') +
       '<span class="g-txt">' + esc(b.texto) + (b.ayuda ? '<span class="g-ayuda">' + esc(b.ayuda) + '</span>' : '') + '</span></button>';
   }
   function alTocarG(caja, hacer) { Array.prototype.forEach.call(caja.querySelectorAll('[data-g]'), function (b) { b.onclick = function () { hacer(b.dataset.g, b); }; }); }
@@ -8613,8 +9117,8 @@
   function vistaFacil() {
     var gen = estado.gen;
     $vista.innerHTML = '<div id="fcPend"></div><h2 class="f-hola">Hola, ' + esc(nombreCorto()) + '</h2><p class="f-hoy" id="fHoy"></p><div class="f-inicio" id="fBotones">' +
-      [puedeP('ventas', 'EDITAR') ? botonG({ id: 'vender', texto: 'Vender', ico: '🛒', clase: 'verde' }) : '', puedeP('cobrar', 'EDITAR') ? botonG({ id: 'cobrar', texto: 'Cobrar', ico: '💵' }) : '',
-        puedeP('clientes', 'VER') ? botonG({ id: 'clientes', texto: 'Clientes', ico: '👥' }) : '', botonG({ id: 'camioneta', texto: 'Mi camioneta', ico: '🚚' })].join('') + '</div>' +
+      [puedeP('ventas', 'EDITAR') ? botonG({ id: 'vender', texto: 'Vender', ico: 'vender', clase: 'verde' }) : '', puedeP('cobrar', 'EDITAR') ? botonG({ id: 'cobrar', texto: 'Cobrar', ico: 'billete' }) : '',
+        puedeP('clientes', 'VER') ? botonG({ id: 'clientes', texto: 'Clientes', ico: 'clientes' }) : '', botonG({ id: 'camioneta', texto: 'Mi camioneta', ico: 'camioneta' })].join('') + '</div>' +
       '<button type="button" class="enlace f-mas" id="fMas">Más opciones (notas, pedidos y lo demás)</button>';
     alTocarG(document.getElementById('fBotones'), function (id) {
       if (id === 'vender') return ir({ p: 'fventa', paso: carrito().lineas.length ? 'productos' : 'cliente' });
@@ -8658,7 +9162,7 @@
   function fCliente(gen, c) {
     $vista.innerHTML = barraPasos('cliente') + '<h2>¿A quién le vendes?</h2>' + (c.lineas.length ? '<div class="nota-caja">Tienes una venta empezada con ' + cuantas(c.lineas.length, 'producto') + '. <button type="button" class="enlace" id="fVaciar">Empezar de nuevo</button></div>' : '') +
       '<input id="fBus" type="search" autocomplete="off" placeholder="Escribe el nombre" aria-label="Buscar cliente"><div id="fLista" class="f-lista"></div>' +
-      '<div id="fOtros">' + botonG({ id: 'mostrador', texto: 'Sin cliente', ayuda: 'Venta de mostrador, de contado' }) + (puedeP('clientes', 'EDITAR') ? botonG({ id: 'nuevo', texto: 'Cliente nuevo', ico: '➕' }) : '') + '</div>';
+      '<div id="fOtros">' + botonG({ id: 'mostrador', texto: 'Sin cliente', ayuda: 'Venta de mostrador, de contado' }) + (puedeP('clientes', 'EDITAR') ? botonG({ id: 'nuevo', texto: 'Cliente nuevo', ico: 'agregar' }) : '') + '</div>';
     var bus = document.getElementById('fBus');
     function elegir(id) {
       c.cliente_id = id; c.guardar = false;
@@ -8711,20 +9215,19 @@
   /** Paso 2: los productos, con − y + grandes. */
   function fProductos(gen, c) {
     if (!c.clase) { c.clase = 'NF'; guardarCarrito(); }
-    $vista.innerHTML = barraPasos('productos') + '<h2>¿Qué se lleva?</h2><div id="fLineas"></div>' + botonG({ id: 'agregar', texto: 'Agregar producto', ico: '➕' }) +
-      '<div id="fDesc"></div><div class="f-pie"><div class="f-total" id="fTotal"></div><button type="button" class="btn f-seguir" id="fSeguir">Seguir</button></div>';
+    $vista.innerHTML = barraPasos('productos') + '<h2>¿Qué se lleva?</h2><div id="fLineas"></div>' + botonG({ id: 'agregar', texto: 'Agregar producto', ico: 'agregar' }) +
+      '<div id="fDesc"></div><div id="fAut"></div><div class="f-pie"><div class="f-total" id="fTotal"></div><button type="button" class="btn f-seguir" id="fSeguir">Seguir</button></div>';
     function guardar() { guardarCarrito(); pintar(); }
     function pintar() {
       if (!vigente(gen)) return;
       var rev = revisarCarrito(c);
       document.getElementById('fLineas').innerHTML = c.lineas.map(function (l, i) {
         var p = productoPorId(l.producto_id) || { nombre: 'Producto' }, x = rev.porLinea[i] || {};
-        return '<div class="f-renglon' + (x.error ? ' falta' : '') + '"><div class="mov-cab"><strong>' + esc(p.nombre) + etqControlado(p) + '</strong><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar ' + esc(p.nombre) + '">×</button></div>' +
+        return '<div class="f-renglon' + (x.error ? ' falta' : '') + '"><div class="cv-cab">' + mosaico(p) + '<div class="cv-nombre"><strong>' + esc(p.nombre) + '</strong>' + etqControlado(p) + '</div><button type="button" class="ventana-x" data-quitar="' + i + '" aria-label="Quitar ' + esc(p.nombre) + '">' + ico('x') + '</button></div>' +
           '<div class="f-cant"><button type="button" data-menos="' + i + '" aria-label="Quitar uno">−</button><input type="number" min="1" step="1" inputmode="numeric" data-cant="' + i + '" aria-label="Cantidad de ' + esc(p.nombre) + '" value="' + esc(l.cantidad) + '"><button type="button" data-mas="' + i + '" aria-label="Agregar uno">+</button>' +
           '<span class="f-uni">' + esc(l.unidad === 'CAJA' ? 'cajas de ' + (Number(p.piezas_caja) || 1) : unidadTxt('PIEZA', Number(l.cantidad))) + '</span><b class="f-imp">' + esc(dinero(redondo(l.precio * l.cantidad))) + '</b></div>' +
-          '<div class="sub">' + esc(dinero(l.precio)) + ' cada ' + (l.unidad === 'CAJA' ? 'caja' : 'pieza') + '</div>' + (x.error ? '<div class="error-txt">' + esc(x.error) + '</div>' : '') + (x.aviso ? '<div class="nota-caja">' + esc(x.aviso) + '</div>' : '') +
-          (x.traer ? '<div class="f-dos">' + '<button type="button" class="btn-g chico" data-compre="' + i + '">Lo compré en el camino</button><button type="button" class="btn-g chico" data-traigo="' + i + '">Sí lo traigo</button></div>' : '') +
-          (x.segunda ? '<button type="button" class="btn-g chico" data-segunda="' + i + '">Pasar ' + cuantas(x.segunda, 'pieza') + ' a otra nota sin factura</button>' : '') + '</div>';
+          (precioAbierto === l ? htmlEditarPrecio(i, l, p) : '<div class="cv-abajo"><span></span>' + htmlPrecio(i, l, p) + '</div>') + htmlAvisosRenglon(i, x) +
+          (x.traer ? '<div class="f-dos">' + '<button type="button" class="btn-g chico" data-compre="' + i + '">Lo compré en el camino</button><button type="button" class="btn-g chico" data-traigo="' + i + '">Sí lo traigo</button></div>' : '') + '</div>';
       }).join('') || '<p class="sub">Todavía no hay productos.</p>';
       var d = c.descuento;
       document.getElementById('fDesc').innerHTML = c.lineas.length ? '<label>Descuento</label><div class="f-tres" id="fDescB">' + [[0, 'Sin'], [5, '5 %'], [10, '10 %']].map(function (o) {
@@ -8741,6 +9244,8 @@
       cada('compre', function (i) { ventanaCompra({ producto: productoPorId(c.lineas[i].producto_id), piezas: rev.porLinea[i].traer, alGuardar: function () { cargarExistencias(true).then(function () { if (vigente(gen)) pintar(); }, function () {}); } }); });
       cada('segunda', function (i) { pasarASegunda(c, i, rev.porLinea[i].segunda); guardar(); avisar('Al guardar esta nota se abre la otra, sin factura, para cobrarla aparte.'); });
       cada('pct', function (n) { c.descuento = n ? { tipo: 'pct', pct: n } : { tipo: 'ninguno', pct: 0 }; aplicarDescuento(c); guardar(); });
+      conectarPrecio(document.getElementById('fLineas'), c, pintar, false);
+      cajaAutorizacion(document.getElementById('fAut'), c, gen, pintar, function () { if (estado.repintar) estado.repintar(); });
       Array.prototype.forEach.call($vista.querySelectorAll('[data-cant]'), function (el) { el.onchange = function () { c.lineas[Number(el.dataset.cant)].cantidad = Math.max(1, Math.floor(Number(el.value) || 1)); guardar(); }; });
     }
     $vista.querySelector('[data-g=agregar]').onclick = function () { pasoVenta('agregar'); };
@@ -8749,7 +9254,7 @@
       if (malo) return avisar(malo.error, true);
       pasoVenta('pago');
     };
-    estado.repintar = function () { var a = document.activeElement; if (!a || a.dataset.cant === undefined) pintar(); };
+    estado.repintar = function () { var a = document.activeElement; if (!a || (a.dataset.cant === undefined && a.id !== 'vPrecio')) pintar(); };
     conDatosVenta(gen, function () { if (estado.repintar) estado.repintar(); });
   }
 
@@ -8815,10 +9320,10 @@
       if (!vigente(gen)) return;
       var rev = revisarCarrito(c), cl = clientePorId(c.cliente_id), k = cl ? creditoDe(cl) : null, falta = redondo(rev.total - (Number(c.pedido_pagado) || 0));
       var alcanza = k && !k.solo && (k.sin || falta <= k.disponible + 0.005), ant = k && !k.solo && !alcanza ? redondo(falta - Math.max(0, k.disponible)) : 0;
-      var formas = dv().formas_pago || ['EFECTIVO', 'TRANSFERENCIA'], iconos = { EFECTIVO: '💵', TRANSFERENCIA: '📲', TARJETA: '💳' };
+      var formas = dv().formas_pago || ['EFECTIVO', 'TRANSFERENCIA'], iconos = { EFECTIVO: 'billete', TRANSFERENCIA: 'telefono', TARJETA: 'tarjeta' };
       document.getElementById('fCaja').innerHTML = '<div class="f-total">Total <b>' + esc(dinero(rev.total)) + '</b></div><h2>¿Cómo paga?</h2><div id="fFormas">' +
-        formas.map(function (f) { return botonG({ id: f, texto: nombreMetodo(f), ico: iconos[f] || '💲', clase: c.forma === 'CONTADO' && c.forma_pago === f ? 'verde' : '' }); }).join('') +
-        (cl ? botonG({ id: 'CREDITO', texto: 'Crédito', ico: '🗓', apagado: !!k.solo, clase: c.forma === 'CREDITO' ? 'verde' : '', ayuda: k.solo ? 'Es de ' + k.solo : (alcanza ? 'Le alcanza' : 'Le faltan ' + dinero(ant) + ': con ese anticipo sí se puede') }) : '') + '</div><div id="fExtra"></div>';
+        formas.map(function (f) { return botonG({ id: f, texto: nombreMetodo(f), ico: iconos[f] || 'ventas', clase: c.forma === 'CONTADO' && c.forma_pago === f ? 'verde' : '' }); }).join('') +
+        (cl ? botonG({ id: 'CREDITO', texto: 'Crédito', ico: 'calendario', apagado: !!k.solo, clase: c.forma === 'CREDITO' ? 'verde' : '', ayuda: k.solo ? 'Es de ' + k.solo : (alcanza ? 'Le alcanza' : 'Le faltan ' + dinero(ant) + ': con ese anticipo sí se puede') }) : '') + '</div><div id="fExtra"></div>';
       alTocarG(document.getElementById('fFormas'), function (id) {
         if (id === 'CREDITO') { c.forma = 'CREDITO'; c.pagado = ant > 0 ? ant : ''; c.forma_pago = ''; } else { c.forma = 'CONTADO'; c.pagado = ''; c.forma_pago = id; }
         guardarCarrito(); pintar();
@@ -8906,7 +9411,7 @@
     }
     // ¿Cómo te paga? y registrar.
     $vista.innerHTML = '<div class="cliente-elegido"><strong>' + esc(c.nombre) + '</strong><div class="f-dato">Paga <b>' + esc(dinero(x.monto)) + '</b></div></div><h2>¿Cómo te paga?</h2><div id="fFormas">' +
-      (dv().formas_pago || ['EFECTIVO', 'TRANSFERENCIA']).map(function (f) { return botonG({ id: f, texto: nombreMetodo(f), ico: { EFECTIVO: '💵', TRANSFERENCIA: '📲', TARJETA: '💳' }[f] || '💲' }); }).join('') + '</div><div id="fExtra"></div>';
+      (dv().formas_pago || ['EFECTIVO', 'TRANSFERENCIA']).map(function (f) { return botonG({ id: f, texto: nombreMetodo(f), ico: { EFECTIVO: 'billete', TRANSFERENCIA: 'telefono', TARJETA: 'tarjeta' }[f] || 'ventas' }); }).join('') + '</div><div id="fExtra"></div>';
     alTocarG(document.getElementById('fFormas'), function (id, b) {
       x.forma = id;
       Array.prototype.forEach.call(document.querySelectorAll('#fFormas [data-g]'), function (k) { k.classList.toggle('verde', k === b); });
@@ -8931,9 +9436,9 @@
     if (st.sub === 'traigo') return vistaTraigo(cam, gen);
     function grupo(titulo, bs) { bs = bs.filter(Boolean); return bs.length ? '<h3>' + titulo + '</h3>' + bs.map(botonG).join('') : ''; }
     $vista.innerHTML = '<h2>Mi camioneta</h2><p class="sub">' + esc(cam.nombre) + '</p><div id="mcTodo">' +
-      grupo('Hoy', [{ id: 'cerrar', texto: 'Cerrar mi ruta', ayuda: 'Lo que cobraste y el efectivo que entregas', ico: '💰', clase: 'verde' }, puedeP('surtir_propia', 'EDITAR') || puedeP('mover', 'EDITAR') ? { id: 'surtir', texto: 'Resurtir mi camioneta', ayuda: 'Lo que vendiste, para volver a cargarlo', ico: '📦' } : null, { id: 'traigo', texto: 'Qué traigo', ico: '🔎' }]) +
-      (puedeP('gastos_ruta', 'EDITAR') ? grupo('Pagué en ruta', [{ id: 'gasto', texto: 'Gasolina u otro gasto', ico: '⛽' }, { id: 'compra', texto: 'Compré un producto', ico: '🧾' }]) : '') +
-      grupo('Ayudar en almacén', [puedeP('entradas', 'EDITAR') ? { id: 'entradas', texto: 'Recibir mercancía', ico: '📥' } : null, puedeP('contar', 'EDITAR') ? { id: 'conteo', texto: 'Contar', ico: '🔢' } : null, puedeP('pedir_proveedor', 'EDITAR') ? { id: 'pedir', texto: 'Pedir a proveedor', ico: '📝' } : null]) + '</div>';
+      grupo('Hoy', [{ id: 'cerrar', texto: 'Cerrar mi ruta', ayuda: 'Lo que cobraste y el efectivo que entregas', ico: 'caja_dinero', clase: 'verde' }, puedeP('surtir_propia', 'EDITAR') || puedeP('mover', 'EDITAR') ? { id: 'surtir', texto: 'Resurtir mi camioneta', ayuda: 'Lo que vendiste, para volver a cargarlo', ico: 'productos' } : null, { id: 'traigo', texto: 'Qué traigo', ico: 'lupa' }]) +
+      (puedeP('gastos_ruta', 'EDITAR') ? grupo('Pagué en ruta', [{ id: 'gasto', texto: 'Gasolina u otro gasto', ico: 'gasolina' }, { id: 'compra', texto: 'Compré un producto', ico: 'notas' }]) : '') +
+      grupo('Ayudar en almacén', [puedeP('entradas', 'EDITAR') ? { id: 'entradas', texto: 'Recibir mercancía', ico: 'entradas' } : null, puedeP('contar', 'EDITAR') ? { id: 'conteo', texto: 'Contar', ico: 'conteo' } : null, puedeP('pedir_proveedor', 'EDITAR') ? { id: 'pedir', texto: 'Pedir a proveedor', ico: 'comprar' } : null]) + '</div>';
     alTocarG(document.getElementById('mcTodo'), function (id) { accionCamioneta(id, cam); });
   }
 
@@ -9187,10 +9692,10 @@
       var ent = r.entregas.filter(function (x) { return x.estado !== 'CANCELADO'; }).slice(-1)[0];
       document.getElementById('mdCuerpo').innerHTML = '<div class="tablero mi-dia"><section class="panel ancho"><h3>Cerrar mi ruta</h3>' + htmlCuentas(r) +
         (ent ? '<div class="resumen">' + (ent.estado === 'RECIBIDO' ? 'Dirección ya lo recibió: ' + esc(dinero(ent.recibido)) + '.' : 'Ya entregaste ' + esc(dinero(ent.entregado)) + '. Falta que Dirección lo cuente.') + '</div>' : '') +
-        '<div class="acciones"><button type="button" class="btn" data-g="cerrar">' + (ent ? 'Ver mi cierre' : 'Contar y entregar') + '</button>' + (!ent && puedeP('gastos_ruta', 'EDITAR') ? '<button type="button" class="btn-chico" data-g="gasto">Agregar gasto</button><button type="button" class="btn-chico" data-g="compra">Compré un producto</button>' : '') + '<button type="button" class="btn-chico" data-g="imprimir">🖨 Imprimir</button></div></section>' +
+        '<div class="acciones"><button type="button" class="btn" data-g="cerrar">' + (ent ? 'Ver mi cierre' : 'Contar y entregar') + '</button>' + (!ent && puedeP('gastos_ruta', 'EDITAR') ? '<button type="button" class="btn-chico" data-g="gasto">Agregar gasto</button><button type="button" class="btn-chico" data-g="compra">Compré un producto</button>' : '') + '<button type="button" class="btn-chico" data-g="imprimir">' + ico('imprimir') + ' Imprimir</button></div></section>' +
         '<section class="panel"><h3>Lo que cobré hoy</h3>' + htmlCobrado(r) + '</section>' +
         '<section class="panel"><h3>Para resurtir mi camioneta</h3>' + htmlResurtir(r) + (puedeP('surtir_propia', 'EDITAR') || puedeP('mover', 'EDITAR') ? '<button type="button" class="btn sec" data-g="surtir">Resurtir mi camioneta</button>' : '') + '</section>' +
-        '<section class="panel ancho"><h3>En el almacén</h3><div class="atajos">' + [puedeP('entradas', 'EDITAR') ? ['entradas', '📥', 'Recibir mercancía'] : 0, puedeP('contar', 'EDITAR') ? ['conteo', '🔢', 'Contar'] : 0, puedeP('pedir_proveedor', 'EDITAR') ? ['pedir', '📝', 'Pedir a proveedor'] : 0, ['traigo', '🔎', 'Qué traigo']].filter(Boolean).map(function (b) { return '<button type="button" class="atajo" data-g="' + b[0] + '"><span aria-hidden="true">' + b[1] + '</span> ' + b[2] + '</button>'; }).join('') + '</div></section></div>';
+        '<section class="panel ancho"><h3>En el almacén</h3><div class="atajos">' + [puedeP('entradas', 'EDITAR') ? ['entradas', 'entradas', 'Recibir mercancía'] : 0, puedeP('contar', 'EDITAR') ? ['conteo', 'conteo', 'Contar'] : 0, puedeP('pedir_proveedor', 'EDITAR') ? ['pedir', 'comprar', 'Pedir a proveedor'] : 0, ['traigo', 'lupa', 'Qué traigo']].filter(Boolean).map(function (b) { return '<button type="button" class="atajo" data-g="' + b[0] + '">' + ico(b[1]) + ' ' + b[2] + '</button>'; }).join('') + '</div></section></div>';
       alTocarG(document.getElementById('mdCuerpo'), function (id) { if (id === 'imprimir') return imprimirHoja(hojaCierre(r)); accionCamioneta(id, cam, cargar); });
       conectarNotas(document.getElementById('mdCuerpo'), gen, cargar);
     }
@@ -9217,18 +9722,18 @@
       var maxS = Math.max.apply(null, r.semana.map(function (d) { return d.vendido; }).concat([1]));
       document.getElementById('tbCuerpo').innerHTML = '<div class="tb-col"><section class="panel" data-sec="autorizar"><h3>Por autorizar' + (n1 ? ' <span class="contador">' + n1 + '</span>' : '') + '</h3><ul class="lista">' +
         r.autorizaciones.map(function (x) {
-          return '<li><strong>' + esc(x.vendedor) + ' quiere vender abajo del ' + (x.nivel === 'COSTO' ? 'costo' : 'mínimo') + '</strong><div class="sub">' + esc(x.cliente) + ' · ' + esc(fechaHora(x.fecha)) + '</div>' + x.renglones.map(function (l) {
-            return '<div class="tb-precio">' + esc(l.nombre) + ': pide <b>' + esc(dinero(l.precio)) + '</b>, mínimo ' + esc(dinero(l.minimo)) + (l.costo !== undefined ? ', costo ' + esc(dinero(l.costo)) : '') + '</div>'; }).join('') + '<div>Motivo: ' + esc(x.motivo) + '</div>' +
+          return '<li><strong>' + esc(x.vendedor) + ' quiere ' + esc(queAutoriza(x)) + '</strong><div class="sub">' + esc(x.cliente) + ' · ' + esc(fechaHora(x.fecha)) + '</div>' + x.renglones.map(function (l) {
+            return '<div class="tb-precio">' + esc(l.nombre) + etqControlado({ controlado: l.controlado ? 'SI' : '' }) + ': ' + (l.controlado ? esc(cuantas(l.cantidad, l.unidad === 'CAJA' ? 'caja' : 'pieza')) + ', ' : '') + 'pide <b>' + esc(dinero(l.precio)) + '</b>' + (l.minimo > 0 ? ', mínimo ' + esc(dinero(l.minimo)) : '') + (l.costo !== undefined ? ', costo ' + esc(dinero(l.costo)) : '') + '</div>'; }).join('') + '<div>Motivo: ' + esc(x.motivo) + '</div>' +
             '<div class="acciones"><button type="button" class="btn-chico lleno" data-fresco="1" data-aut="' + esc(x.id) + '">Autorizar</button><button type="button" class="btn-chico" data-fresco="1" data-noaut="' + esc(x.id) + '">No autorizar</button></div></li>'; }).join('') +
         r.solicitudes.map(function (s) {
           return '<li><strong>' + esc((SOLICITUD_TXT[s.tipo] || s.tipo) + ' · nota ' + s.folio) + '</strong> <span class="sub">' + esc(dinero(s.total)) + '</span><div class="sub">' + esc(s.cliente || 'Mostrador') + ' · pidió ' + esc(s.solicita) + ' · ' + esc(fechaHora(s.fecha)) + '</div><div>Motivo: ' + esc(s.motivo) + '</div>' +
             '<div class="acciones"><button type="button" class="btn-chico lleno" data-fresco="1" data-apr="' + esc(s.id) + '">Aprobar</button><button type="button" class="btn-chico" data-fresco="1" data-rec="' + esc(s.id) + '">Rechazar</button><button type="button" class="btn-chico" data-nota="' + esc(s.venta_id) + '">Ver nota</button></div></li>'; }).join('') +
         (r.transferencias.n ? '<li' + (r.transferencias.vencidas ? ' class="falta"' : '') + '><strong>' + (r.transferencias.n === 1 ? '1 transferencia' : r.transferencias.n + ' transferencias') + ' por confirmar en el banco</strong><div class="sub">' + esc(dinero(r.transferencias.importe)) + (r.transferencias.vencidas ? ' · ' + r.transferencias.vencidas + ' ya pasaron su límite' : '') + '</div><div class="acciones"><button type="button" class="btn-chico" data-ir="transferencias">Revisar</button></div></li>' : '') +
         (n1 ? '' : '<li class="sub">Nada por autorizar.</li>') + '</ul></section>' +
-        '<section class="panel" data-sec="hoy"><h3>Hoy</h3><div class="cifras"><div><span>Vendido</span><b>' + esc(dinero(r.dia.vendido)) + '</b></div><div><span>Cobrado al vender</span><b>' + esc(dinero(r.dia.cobrado)) + '</b></div><div><span>A crédito</span><b>' + esc(dinero(r.dia.credito)) + '</b></div><div><span>Notas</span><b>' + r.dia.notas + '</b></div></div>' +
+        '<section class="panel" data-sec="hoy"><h3>Hoy</h3><div class="cifras"><div><span>Vendido</span><b>' + esc(dinero(r.dia.vendido)) + '</b></div><div><span>Cobrado hoy</span><b>' + esc(dinero(r.dia.cobrado)) + '</b></div><div><span>A crédito</span><b>' + esc(dinero(r.dia.credito)) + '</b></div><div><span>Notas</span><b>' + r.dia.notas + '</b></div></div>' +
           '<h4>Últimos 7 días</h4><div class="barras">' + r.semana.map(function (d) { return '<div class="dia7" title="' + esc(fechaDMA(d.dia) + ': ' + dinero(d.vendido)) + '"><span class="b-val">' + esc(d.vendido >= 1000 ? '$' + (d.vendido / 1000).toFixed(1) + ' mil' : '$' + Math.round(d.vendido)) + '</span><i data-alto="' + Math.round(d.vendido / maxS * 100) + '"></i><span>' + esc(String(d.dia).slice(8, 10)) + '</span></div>'; }).join('') + '</div></section>' +
         '<section class="panel" data-sec="cierre"><h3>Cierre del día' + (porRev.length ? ' <span class="contador">' + porRev.length + '</span>' : '') + '</h3><ul class="lista">' + (r.cierres.map(function (c) {
-          return '<li><div class="mov-cab"><strong>' + esc(c.vendedor || c.ubicacion) + '</strong><b>' + esc(dinero(c.estado === 'RECIBIDO' ? c.recibido : (c.estado === 'ENTREGADO' ? c.entregado : c.esperado))) + '</b></div><div class="sub">' + esc(c.ubicacion) + (c.dia !== r.hoy ? ' · <b>del ' + esc(fechaDMA(c.dia)) + '</b>' : '') + ' · ' + esc(cuantas(c.notas, 'nota')) + (c.gastos_n ? ' · pagó en ruta ' + esc(dinero(c.gastado)) : '') + '</div>' +
+          return '<li><div class="mov-cab"><strong>' + esc(c.vendedor || c.ubicacion) + '</strong><b>' + esc(c.estado !== 'RECIBIDO' && c.estado !== 'ENTREGADO' && c.esperado < 0 ? 'Puso ' + dinero(-c.esperado) + ' de su bolsa' : dinero(c.estado === 'RECIBIDO' ? c.recibido : (c.estado === 'ENTREGADO' ? c.entregado : c.esperado))) + '</b></div><div class="sub">' + esc(c.ubicacion) + (c.dia !== r.hoy ? ' · <b>del ' + esc(fechaDMA(c.dia)) + '</b>' : '') + ' · ' + esc(cuantas(c.notas, 'nota')) + (c.gastos_n ? ' · pagó en ruta ' + esc(dinero(c.gastado)) : '') + '</div>' +
             (c.estado === 'ENTREGADO' ? '<div>' + (Math.abs(c.entregado - Math.max(0, c.esperado)) > 0.005 ? '<span class="error-txt">Debía entregar ' + esc(dinero(Math.max(0, c.esperado))) + '</span>' : 'Cuadra con lo cobrado') + (c.por_revisar ? ' · ' + c.por_revisar + ' por revisar' : '') + '</div>' : '<div class="sub">' + (c.estado === 'RECIBIDO' ? '✓ Ya lo recibiste' : 'Todavía no entrega') + '</div>') +
             '<div class="acciones"><button type="button" class="btn-chico' + (c.estado === 'ENTREGADO' ? ' lleno' : '') + '" data-cam="' + esc(c.ubicacion_id) + '" data-dia="' + esc(c.dia) + '">' + (c.estado === 'ENTREGADO' ? 'Revisar y contar' : 'Ver') + '</button></div></li>'; }).join('') || '<li class="sub">Ninguna camioneta con vendedor.</li>') + '</ul></section></div>' +
         '<div class="tb-col"><section class="panel" data-sec="pedir"><h3>Hay que pedir</h3>' + [[r.pedir.filter(function (g) { return !g.pide_id; }), 'Lo pides tú'], [r.pedir.filter(function (g) { return g.pide_id; }), 'Lo pide el vendedor']].map(function (x) {
@@ -9499,11 +10004,12 @@
     var gen = estado.gen, im = estado.importar || (estado.importar = {});
     if (!esDir()) return ir(stInicio());
     $vista.innerHTML = '<button class="btn-chico volver-chico" id="volver" type="button">← Ajustes</button><h2>Importar catálogo</h2><div class="panel"><label for="imArchivo">Archivo de Excel (.xlsx) o CSV</label><input id="imArchivo" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">' +
-      '<p class="sub">Primero ves cómo quedaría cada producto; nada se guarda hasta que toques Importar. Solo da de alta productos nuevos: no cambia los que ya están ni pone existencias. No tiene deshacer: si algo sale mal, se desactiva producto por producto.</p></div><div id="imCuerpo"></div>';
+      '<p class="sub">Primero ves cómo quedaría cada producto; nada se guarda hasta que toques Importar. Solo da de alta productos nuevos: no cambia los que ya están ni pone existencias. Si algo sale mal, abajo puedes deshacer la importación completa.</p></div><div id="imCuerpo"></div><div id="imHechas"></div>';
     document.getElementById('volver').onclick = function () { regresar('ajustes'); };
     function abrirArchivo(f) {
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) return avisar('El archivo pesa más de 5 MB.', true);
+      im.archivo = String(f.name || '').slice(0, 120); im.id = '';
       document.getElementById('imCuerpo').innerHTML = '<p>Leyendo el archivo…</p>';
       var l = new FileReader();
       l.onerror = function () { avisar('No se pudo leer el archivo.', true); };
@@ -9611,7 +10117,8 @@
       var b = document.getElementById('imSi'); if (b) enviando(b, true, 'Importando 0 de ' + total + '…');
       grupos.reduce(function (cola, gr) {
         return cola.then(function () {
-          return llamar('importarProductos', { filas: JSON.stringify(gr) }).then(function (r) {
+          return llamar('importarProductos', { filas: JSON.stringify(gr), archivo: im.archivo || '', importacion: im.id || '' }).then(function (r) {
+            if (r.importacion) im.id = r.importacion;
             r.filas.forEach(function (y) { var x = im.filas.filter(function (z) { return z.n === y.n; })[0]; if (x) { x.res = y; x.sel = false; } });
             ['creados', 'repetidos', 'errores'].forEach(function (k) { suma[k] += r[k]; });
             van += gr.length; var b2 = document.getElementById('imSi'); if (b2) b2.textContent = 'Importando ' + van + ' de ' + total + '…';
@@ -9621,10 +10128,44 @@
         im.corriendo = false;
         im.hecho = 'Dados de alta: ' + suma.creados + (suma.repetidos ? '. Ya estaban: ' + suma.repetidos : '') + (suma.errores ? '. Con error: ' + suma.errores + ' (búscalos en "Con duda")' : '') + '.' + paro;
         cargarBase().catch(function () {});
-        if (vigente(gen)) { lista(); avisar(im.hecho, !!paro); } else avisar(im.hecho, !!paro);
+        if (vigente(gen)) { lista(); hechas(); avisar(im.hecho, !!paro); } else avisar(im.hecho, !!paro);
       });
     }
+    /** v15: importaciones anteriores, con su botón para deshacerlas completas. */
+    function hechas() {
+      return llamar('listarImportaciones').then(function (l) {
+        var caja = document.getElementById('imHechas');
+        if (!caja || !vigente(gen)) return;
+        caja.innerHTML = l.length ? '<h3>Importaciones hechas</h3><ul class="lista">' + l.map(function (x, i) {
+          return '<li><div class="mov-cab"><strong>' + esc(x.archivo || 'Archivo') + '</strong>' + (x.estado === 'DESHECHA' ? '<span class="etq">Deshecha</span>' : '') + '</div><div class="sub">' + esc(fechaHora(x.fecha)) + (x.quien ? ' · ' + esc(x.quien) : '') + '</div><div>' +
+            (x.estado === 'DESHECHA' ? 'Se quitaron ' + x.quitados + ' de ' + x.creados + (x.se_quedaron ? '; ' + x.se_quedaron + ' ya se usaban y se quedaron' : '') : cuantas(x.creados, 'producto') + (x.creados === 1 ? ' dado de alta' : ' dados de alta')) + '.</div>' +
+            (x.estado !== 'DESHECHA' && x.quedan ? '<div class="acciones"><button type="button" class="btn-chico" data-deshacer="' + i + '">Deshacer</button></div>' : '') + '</li>';
+        }).join('') + '</ul>' : '';
+        Array.prototype.forEach.call(caja.querySelectorAll('[data-deshacer]'), function (b) { b.onclick = function () { deshacer(l[Number(b.dataset.deshacer)], b); }; });
+      }).catch(function () {});
+    }
+    function deshacer(x, b) {
+      enviando(b, true, 'Revisando…');
+      llamar('deshacerImportacion', { id: x.id, revisar: true }).then(function (r) {
+        enviando(b, false);
+        if (!vigente(gen)) return;
+        if (!r.quitados) return ventana({ titulo: 'No se puede deshacer', html: '<p>Los productos de esta importación ya se usaron o se cambiaron, así que todos se quedan.</p>' + quedan(r) });
+        confirmar('¿Quitar ' + cuantas(r.quitados, 'producto') + '?', '<p>Salen del catálogo los de "' + esc(x.archivo || 'esta importación') + '" que nadie ha usado ni cambiado. No se puede recuperar: habría que importarlos otra vez.</p>' + quedan(r), 'Quitar del catálogo', function (bt) {
+          enviando(bt, true);
+          llamar('deshacerImportacion', { id: x.id }).then(function (h) {
+            avisar('Se quitaron ' + cuantas(h.quitados, 'producto') + '.' + (h.se_quedan_n ? ' Se quedaron ' + h.se_quedan_n + '.' : ''));
+            if (im.id === x.id) { im.id = ''; im.hojas = null; im.hecho = null; }
+            cargarBase().catch(function () {});
+            cerrarVentana(false, function () { if (vigente(gen)) vistaImportar(); });
+          }).catch(function (e) { enviando(bt, false); avisarError(e); });
+        }, true);
+      }).catch(function (e) { enviando(b, false); avisarError(e); });
+    }
+    function quedan(r) {
+      return r.se_quedan_n ? '<p><strong>Se quedan ' + r.se_quedan_n + ':</strong></p><ul class="lista caja-desliza">' + r.se_quedan.map(function (p) { return '<li>' + esc(p.nombre) + '<div class="sub">' + esc(p.razon) + '</div></li>'; }).join('') + '</ul>' : '';
+    }
     if (im.hojas && !im.corriendo) pintar();
+    hechas();
   }
 
   function arrancar() {
@@ -9851,7 +10392,7 @@
       '<li>Cada cambio queda registrado con nombre, fecha y hora.</li>' +
       '<li>Este teléfono guarda una copia para trabajar sin señal; se borra al tocar Salir.</li></ul>' +
       '<h3>Lo que te toca a ti</h3>' +
-      '<p>No compartas tu PIN. No mandes capturas ni copies datos de clientes fuera de la app. Si pierdes el teléfono, avisa al administrador para que cambie tu PIN y se cierre tu sesión.</p>' +
+      '<p>No compartas tu PIN. No mandes capturas ni copies datos de clientes fuera de la app. Si pierdes el teléfono, avisa a Dirección para que cambie tu PIN y se cierre tu sesión.</p>' +
       '<h3>Derechos de las personas</h3>' +
       '<p>Cualquier persona cuyos datos estén aquí puede pedir verlos, corregirlos, borrarlos o que ya no se usen (derechos ARCO), escribiendo al contacto de arriba.</p>' +
       '</div>';

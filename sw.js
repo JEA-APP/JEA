@@ -6,11 +6,11 @@
  * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
  */
 'use strict';
-var VERSION = 'jea-v16';
-var VERSION_APP = '14';
+var VERSION = 'jea-v18';
+var VERSION_APP = '15';
 var ESPERA_RED = 2500;
 importScripts('compartido.js');
-var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png'];
+var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'logo-jea.png'];
 
 /** Avisa a las pantallas abiertas que se está instalando una versión nueva. */
 function avisarPantallas() {
@@ -21,7 +21,7 @@ function avisarPantallas() {
 
 self.addEventListener('install', function (ev) {
   ev.waitUntil(avisarPantallas().then(function () { return caches.open(VERSION); })
-    .then(function (c) { return c.addAll(ARCHIVOS); }).then(function () { return self.skipWaiting(); }));
+    .then(function (c) { return c.addAll(ARCHIVOS.map(function (a) { return new Request(a, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (ev) {
