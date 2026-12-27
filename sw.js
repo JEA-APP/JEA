@@ -3,12 +3,17 @@
  * Solo guarda archivos de este sitio. Nunca guarda respuestas del servidor
  * (los datos los maneja app.js y se borran al salir).
  * Al publicar una versión nueva, cambia VERSION (caché) y VERSION_APP (la que
- * ve el usuario, igual que en app.js) para que los teléfonos la tomen y avisen.
+ * ve el usuario) para que los teléfonos la tomen y avisen. VERSION_APP va igual en
+ * app.js, en index.html (data-version) y en la primera línea de estilos.css: si no
+ * coinciden, la versión no se instala.
+ *
+ * v19: la app abre con lo guardado, sin esperar a la red. La versión nueva se baja
+ * completa por detrás a su propia caché y espera; se usa toda junta cuando la pantalla
+ * lo pide ('usar'), así que nunca se mezclan archivos de dos versiones.
  */
 'use strict';
-var VERSION = 'jea-v24';
-var VERSION_APP = '18';
-var ESPERA_RED = 2500;
+var VERSION = 'jea-v25';
+var VERSION_APP = '19';
 importScripts('compartido.js');
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'icono-mascara-192.png', 'icono-mascara-512.png', 'logo-barra.svg', 'logo-barra-ancha.svg', 'logo-completo.svg'];
 
@@ -19,9 +24,34 @@ function avisarPantallas() {
   }).catch(function () {});
 }
 
+/** Baja todos los archivos y los guarda solo si son todos de esta versión. */
+var MARCAS = { 'index.html': 'data-version="' + VERSION_APP + '"', 'app.js': "VERSION_APP = '" + VERSION_APP + "'", 'estilos.css': '/* JEA ' + VERSION_APP + ' */' };
+function llenar() {
+  return Promise.all(ARCHIVOS.map(function (a) {
+    return fetch(new Request(a, { cache: 'reload' })).then(function (r) {
+      if (!r.ok) throw new Error('No se pudo bajar ' + a);
+      // Se lee completo aquí: una respuesta sin leer ocupa su conexión y las demás se quedarían esperando.
+      return r.arrayBuffer().then(function (b) {
+        var marca = MARCAS[a === './' ? 'index.html' : a];
+        if (marca && new TextDecoder().decode(b).indexOf(marca) < 0) throw new Error(a + ' es de otra versión');
+        return [a, new Response(b, { headers: { 'Content-Type': r.headers.get('Content-Type') || 'application/octet-stream' } })];
+      });
+    });
+  })).then(function (l) {
+    return caches.open(VERSION).then(function (c) { return Promise.all(l.map(function (x) { return c.put(new URL(x[0], self.location.href).pathname, x[1]); })); });
+  });
+}
+
 self.addEventListener('install', function (ev) {
-  ev.waitUntil(avisarPantallas().then(function () { return caches.open(VERSION); })
-    .then(function (c) { return c.addAll(ARCHIVOS.map(function (a) { return new Request(a, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
+  ev.waitUntil(caches.keys().then(function (claves) {
+    // Hasta la 18 la pantalla no sabe pedir la versión nueva: ahí entra sola, como antes.
+    var vieja = claves.some(function (k) { var m = /^jea-v(\d+)$/.exec(k); return m && Number(m[1]) < 25; });
+    return (vieja ? avisarPantallas() : Promise.resolve()).then(llenar).then(function () { if (vieja) return self.skipWaiting(); });
+  }));
+});
+// La pantalla ya puede cambiar de versión (nadie está escribiendo, o la persona tocó Actualizar).
+self.addEventListener('message', function (ev) {
+  if (ev.data && ev.data.tipo === 'usar') ev.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', function (ev) {
@@ -51,20 +81,10 @@ self.addEventListener('fetch', function (ev) {
   }
   if (req.method !== 'GET') return;
   if (!esArchivoPropio(url)) return;
-  // Primero la red (para tomar cambios); sin señal, lo guardado. v13: con señal lenta no se espera más de
-  // 2.5 segundos: se abre lo guardado y lo que llegue de la red queda listo para la próxima vez.
-  var deRed = fetch(req).then(function (resp) {
-    if (resp.ok && resp.type === 'basic') { var copia = resp.clone(); caches.open(VERSION).then(function (c) { c.put(url.pathname, copia); }).catch(function () {}); }
-    return resp;
-  });
-  function guardado() { return caches.open(VERSION).then(function (c) { return c.match(url.pathname); }); }
-  ev.waitUntil(deRed.catch(function () {}));
-  ev.respondWith(new Promise(function (ok, mal) {
-    var listo = false;
-    function dar(r) { if (!listo && r) { listo = true; ok(r); } }
-    setTimeout(function () { if (!listo) guardado().then(dar, function () {}); }, ESPERA_RED);
-    deRed.then(dar, function (e) {
-      guardado().then(function (r) { return r || caches.match('index.html'); }).then(function (r) { if (r) dar(r); else mal(e); }, mal);
-    });
+  // v19: primero lo guardado de esta versión. Si el teléfono borró la caché, se toma de la red y se vuelve a llenar.
+  ev.respondWith(caches.open(VERSION).then(function (c) { return c.match(url.pathname); }).catch(function () {}).then(function (r) {
+    if (r) return r;
+    if (req.mode === 'navigate') ev.waitUntil(llenar().catch(function () {}));
+    return fetch(req);
   }));
 });
