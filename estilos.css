@@ -1,4 +1,4 @@
-/* JEA 19 */
+/* JEA 20 */
 :root {
     --fondo: #d9e2f2; --panel: #ffffff; --texto: #0e1a33; --suave: #4b566e;
     --borde: #b9c5dc; --peligro: #b5121b; --alerta: #8f3f00;
@@ -1243,9 +1243,10 @@ table.lt-pc td:first-child, table.lt-pc td.num { white-space: normal; }
 .visor-bot button { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 1px solid #fff; border-radius: 999px; background: rgba(11,18,32,.8); color: #fff; cursor: pointer; }
 .visor-bot button:focus-visible { outline: 3px solid #ffcf70; outline-offset: 2px; }
 
-/* Deslizar entre secciones */
-@keyframes entraDer { from { transform: translateX(28px); opacity: .4; } }
-@keyframes entraIzq { from { transform: translateX(-28px); opacity: .4; } }
+/* Deslizar entre secciones. v20: solo se funde; correr la pantalla de lado ensanchaba la página en el teléfono
+   (brincaba todo y la barra de abajo se salía un momento). */
+@keyframes entraDer { from { opacity: .4; } }
+@keyframes entraIzq { from { opacity: .4; } }
 .vista.entra-der { animation: entraDer .16s ease-out; }
 .vista.entra-izq { animation: entraIzq .16s ease-out; }
 @media (prefers-reduced-motion: reduce) { .vista.entra-der, .vista.entra-izq { animation: none; } .fichas { scroll-behavior: auto; } }
@@ -1314,13 +1315,15 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
   /* Venta de mostrador: las pestañas no cambian de lugar; solo el formulario va a un ancho cómodo. */
   body.con-menu .vista[data-ancho="form"]:has(> .ve-secciones) { max-width: 1480px; }
   body.con-menu .vista[data-ancho="form"]:has(> .ve-secciones) > :not(h2):not(.ve-secciones) { max-width: 924px; margin-left: auto; margin-right: auto; }
-  /* Barra de arriba: el logo en su bloque de color y lo demás claro. */
-  body.con-menu .barra { background: var(--sc7); color: var(--s); box-shadow: inset 0 -1px 0 var(--sb4); }
-  body.con-menu .barra::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 262px; border-radius: 0 0 28px 0; background: var(--s) linear-gradient(var(--s1), var(--s)); }
-  body.con-menu .barra > * { position: relative; }
-  body.con-menu .barra .quien { color: var(--s); }
-  body.con-menu .barra .engrane { background: var(--sc); color: var(--s); }
+  body.con-menu .barra::before { width: 262px; }
 }
+/* v20: barra de arriba en todos los equipos: el color fuerte solo detrás del logo y lo demás claro del mismo tono. */
+.barra { background: var(--sc7); color: var(--s); box-shadow: inset 0 -1px 0 var(--sb4); }
+.barra::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--pad) + 96px); border-radius: 0 0 24px 0; background: var(--s) linear-gradient(var(--s1), var(--s)); }
+.barra > * { position: relative; }
+.barra .quien { color: var(--s2); }
+.barra .engrane { background: var(--sc); color: var(--s2); box-shadow: inset 0 0 0 1px var(--sb4); }
+@media (min-width: 1024px) { body:not(.con-menu) .barra::before { width: 224px; } }
 
 /* Con mouse, se marca lo que se puede tocar (y solo eso). */
 @media (hover: hover) and (pointer: fine) {
@@ -1332,7 +1335,7 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
   summary:hover { color: var(--s); }
   body.con-menu .menu button:not(.activo):hover { background: var(--sc7); box-shadow: inset 0 0 0 1.5px var(--sb4); }
   body.con-menu .barra .engrane:hover { background: var(--sb4); }
-  body:not(.con-menu) .engrane:hover { background: rgba(255,255,255,.32); }
+  body:not(.con-menu) .barra .engrane:hover { background: var(--sb4); }
   li.clic:hover, .panel.clic:hover, button.clic:hover, .atajo:hover, .btn-g:hover, .mas-item:hover, .alm-accion:hover { background-color: var(--sc7); box-shadow: 0 0 0 2px var(--s), var(--sombra); transform: scale(1.012); }
   .filas li.clic:hover { box-shadow: none; background: var(--sc); border-radius: 8px; transform: none; }
   tr.clic:hover td { background: var(--sc4); box-shadow: inset 0 2px 0 var(--sb), inset 0 -2px 0 var(--sb); }
@@ -1344,3 +1347,605 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
   .dash.anima, .dash.anima > .panel, .dash.anima > .hueco-t, .clic, .atajo, .btn-g, .mas-item, .alm-accion { transition: none; }
   li.clic:hover, .panel.clic:hover, button.clic:hover, .atajo:hover, .btn-g:hover, .mas-item:hover, .alm-accion:hover { transform: none; }
 }
+
+/* ---------- versión 20 ---------- */
+/* Lo que solo dura mientras se actualiza flota arriba a la derecha: al quitarse, nada se mueve. */
+.estado-datos.flota { position: fixed; top: calc(var(--cab) - 12px); right: 10px; z-index: 3; max-width: min(86vw, 440px); margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--panel); color: var(--suave); box-shadow: var(--sombra-chica); font-size: 13px; line-height: 1.35; text-align: right; pointer-events: none; }
+.estado-datos.linea-fija:empty { display: block; min-height: 20px; }
+.actualiza { position: fixed; top: calc(var(--cab) - 14px); right: 10px; left: auto; width: max-content; max-width: calc(100% - 20px); padding: 6px 14px; border-radius: 999px; box-shadow: var(--sombra); z-index: 5; }
+
+/* Pantalla de error propia. */
+.panel.falla { max-width: 520px; margin: 24px auto; text-align: center; }
+.panel.falla h2 { margin-top: 0; }
+.panel.falla .btn { margin-top: 10px; }
+.falla-ok { padding: 12px; border-radius: 12px; background: #e3f6e8; color: #14502a; font-weight: bold; }
+.falla-parte { margin: 8px 0; }
+
+/* Píldoras Hoy / Semana / Mes. */
+.pildoras { display: flex; gap: 8px; margin: 4px 0 12px; }
+.pildora { flex: 0 0 auto; min-height: 40px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--sc); color: var(--s2); font: inherit; font-size: 15px; cursor: pointer; }
+.pildora.activo { background: #0e1a33; color: #fff; font-weight: bold; }
+
+/* Anillo de cobrado contra vendido. */
+.anillo { display: flex; align-items: center; gap: 16px; margin: 4px 0 14px; }
+.anillo .a-caja { position: relative; flex: none; width: 116px; height: 116px; }
+.anillo svg { display: block; width: 116px; height: 116px; }
+.anillo circle { fill: none; stroke-width: 6; }
+.anillo .a-fondo { stroke: var(--sb4); }
+.anillo .a-bien { stroke: var(--s); }
+.anillo .a-num { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: var(--s2); font-size: 22px; font-weight: bold; }
+.anillo h4 { margin: 0 0 6px; }
+
+/* Color por estado: al día (color de la sección), por caducar ámbar, caducado o vencido rojo. */
+.g-pronto { fill: #d98a00; background: #d98a00; }
+.horiz rect.g-bien { fill: var(--s); }
+.horiz rect.g-pronto { fill: #d98a00; }
+.horiz rect.g-mal { fill: #c62f24; }
+.horiz.apilada small { grid-column: 1 / -1; color: var(--suave); font-size: 13px; }
+.g-letras i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 3px; vertical-align: -1px; }
+
+/* Botón de modo noche: solo en la computadora. */
+.barra .noche-btn { display: none; }
+.noche-btn .sol, .noche-btn.es-noche .luna { display: none; }
+.noche-btn.es-noche .sol { display: block; }
+@media (min-width: 1024px) { .barra .noche-btn { display: inline-flex; align-items: center; justify-content: center; } }
+
+/* Tarjetas de vidrio: translúcidas sobre manchas suaves de color. No desenfocan cada tarjeta (alentaría). */
+body.vidrio::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(60vmax 45vmax at 0% 18%, var(--mancha1), transparent 70%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 70%), radial-gradient(50vmax 40vmax at 25% 100%, var(--mancha3), transparent 70%), var(--fondo); }
+body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.18); }
+body.vidrio.c-pro { --mancha1: rgba(6,107,125,.36); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(6,150,120,.2); }
+body.vidrio.c-cli { --mancha1: rgba(107,47,179,.3); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(190,80,160,.18); }
+body.vidrio.c-fac { --mancha1: rgba(0,32,96,.3); --mancha2: rgba(36,90,197,.22); --mancha3: rgba(7,125,146,.18); }
+body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), body.vidrio .f-renglon:where(:not(.falta)) {
+  background-color: rgba(255,255,255,.7); background-image: linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.85), 0 8px 24px rgba(0,32,96,.13); }
+body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)) { background-color: rgba(255,255,255,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.9), 0 2px 8px rgba(0,32,96,.08); }
+body.vidrio .dash > .panel.mueve { background-color: var(--panel); background-image: none; }
+body.vidrio .barra-abajo, body.vidrio.con-menu .menu { background-color: rgba(255,255,255,.72); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); }
+body.vidrio .fantasma { background: var(--fondo); }
+/* ---------- modo noche (generado con herramientas/noche.py; no editar a mano) ---------- */
+@media screen and (min-width: 1024px) {
+  html.noche { --fondo: #131926; --panel: #1e2638; --texto: #bdcbe8; --suave: #b4bbc9; --borde: #2e3e5c; --alerta: #f6c095; --plano: #1a2335; --raya: #2d3e5c; --sombra: 0 1px 1px rgba(0,0,0,0.29), 0 3px 6px rgba(0,0,0,0.24), 0 12px 24px rgba(0,0,0,0.34); --sombra-chica: 0 1px 1px rgba(0,0,0,0.29), 0 3px 8px rgba(0,0,0,0.29); --sc: #171e2e; --sb: #2d3d5c; --sc4: #1a2235; --sc7: #182032; --hundido: #192132; --banda: #192333; --seg: #141a28; --sb4: #2d3e5c; --s-luz: #7aa7ff; --s-tinta: #b1c7f6; }
+  html.noche body { background: var(--fondo); color: var(--texto); }
+  html.noche .barra { background: var(--acento); color: #fff; }
+  html.noche .menu { background: var(--panel); border-top: 1px solid var(--borde); }
+  html.noche .menu button { border: 0; background: none; color: var(--suave); }
+  html.noche .menu button.activo { color: var(--s-luz); }
+  html.noche .panel { background: var(--panel); border: 1px solid var(--borde); }
+  html.noche label { color: var(--suave); }
+  html.noche input, html.noche select, html.noche textarea { border: 1px solid var(--borde); background: #1e2638; }
+  html.noche button.btn { border: 0; background: var(--acento); color: #fff; }
+  html.noche button.btn.sec { background: #141b28; color: var(--texto); }
+  html.noche .lista li { background: var(--panel); border: 1px solid var(--borde); }
+  html.noche .sub { color: var(--suave); }
+  html.noche .etq { background: #141b28; color: var(--suave); }
+  html.noche .etq.caduca { background: #2f1a17; color: var(--peligro-luz); }
+  html.noche .etq.pronto { background: #2a2314; color: var(--alerta); }
+  html.noche .aviso { background: var(--texto); color: #fff; }
+  html.noche .aviso.error { background: var(--peligro); }
+  html.noche .senal { background: #2a2314; color: var(--alerta); }
+  html.noche .resumen { background: #16292c; border: 1px solid #2d565c; }
+  html.noche .btn-cam { border: 0; border-left: 1px solid var(--borde); background: transparent; color: var(--s-luz); }
+  html.noche .btn-cam:active { background: #16292c; }
+  html.noche .tramo { border: 1px solid var(--borde); background: #1e2638; color: var(--texto); }
+  html.noche .tramo-caducados { border-color: #5c312d; color: var(--peligro-luz); }
+  html.noche .tramo-d30, html.noche .tramo-d60, html.noche .tramo-d90 { border-color: #efc878; color: var(--alerta); }
+  html.noche .tramo.activo { background: var(--acento); border-color: var(--s-luz); color: #fff; }
+  html.noche .escaner { background: rgba(15, 20, 30, .85); }
+  html.noche .escaner-caja { background: var(--panel); }
+  html.noche .escaner-camara { background: #000; }
+  html.noche .escaner-guia { background: #e5484d; box-shadow: 0 0 6px #e5484d; }
+  html.noche .nota-caja { background: #2a2314; border: 1px solid #efc878; }
+  html.noche .sub-panel { border-top: 1px solid var(--borde); }
+  html.noche .error-txt { color: var(--peligro-luz); }
+  html.noche .pie { color: var(--suave); }
+  html.noche .actualiza { background: #182230; color: var(--s-tinta); }
+  html.noche .actualiza.listo { background: #16292c; color: var(--s-luz); }
+  html.noche td, html.noche th { border-bottom: 1px solid var(--borde); }
+  html.noche .ventana { background: rgba(15, 20, 30, .55); }
+  html.noche .ventana-caja { background: var(--panel); box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
+  html.noche .ventana-cab { background: var(--panel); }
+  html.noche .ventana-x { border: 0; background: none; color: var(--suave); }
+  html.noche .ventana-pregunta { background: rgba(15, 20, 30, .45); }
+  html.noche .pregunta-caja { background: #1e2638; box-shadow: 0 10px 40px rgba(0,0,0,0.72); }
+  html.noche button.btn.peligro { background: var(--peligro); }
+  html.noche button.enlace { border: 0; background: none; color: var(--s-luz); }
+  html.noche .btn-chico { border: 1px solid var(--borde); background: #1e2638; }
+  html.noche .conflicto { background: #2f1a17; border: 1px solid #5c312d; }
+  html.noche .conflicto table { background: #1e2638; }
+  html.noche .resurtir-sec { border: 2px solid #e8892b; background: #2a2314; }
+  html.noche .resurtir { border: 0; background: #b5570b; color: #fff; }
+  html.noche .resurtir .contador { background: #1e2638; color: #efb88c; }
+  html.noche .resurtir-sec .lista li { border-color: #efc878; border-left: 4px solid #e8892b; }
+  html.noche .ex-titulo { color: var(--suave); }
+  html.noche .ver-como { background: #5b2a86; color: #fff; }
+  html.noche .ver-como button { border: 1px solid #303d5a; background: transparent; color: #fff; }
+  html.noche .marca-precio { background: #17222f; color: var(--s-tinta); border: 1px solid #2d435c; }
+  html.noche .chip { border: 1px solid var(--borde); background: #1e2638; }
+  html.noche .chip.activo { background: var(--s2); border-color: var(--s-luz); color: #fff; }
+  html.noche .clave-auto { color: var(--suave); }
+  html.noche .renglon.falta { border-color: #5c312d; }
+  html.noche table.permisos td.nivel-NADA { color: var(--suave); }
+  html.noche table.permisos td.nivel-EDITAR { color: var(--s-luz); }
+  html.noche .menu { border: 1px solid var(--borde); border-top: 0; }
+  html.noche .actualiza .btn-franja { border: 0; background: var(--s2); color: #fff; }
+  html.noche .por-llenar { background: #262113; color: #f7d99b; }
+  html.noche .obligatorio { color: var(--peligro-luz); }
+  html.noche details#fpMas { border-top: 1px solid var(--borde); }
+  html.noche details > summary { color: var(--s-luz); }
+  html.noche .renglon.reciente { border-color: var(--s-luz); box-shadow: 0 0 0 2px #274449; }
+  html.noche details.revisar > summary { color: var(--texto); }
+  html.noche details.revisar .contador { background: #a84300; color: #fff; }
+  html.noche .aviso .enlace-aviso { border: 1px solid #303d5a; background: transparent; color: #fff; }
+  html.noche .datos-guardados { background: #182232; border: 1px solid var(--borde); color: var(--suave); }
+  html.noche table.permisos button.celda { border: 1px solid var(--borde); background: #1e2638; }
+  html.noche table.permisos button.celda.cambiada { border-color: var(--s-luz); background: #16292c; }
+  html.noche .cliente-elegido { background: #16292c; border: 1px solid #2d565c; }
+  html.noche .barra-abajo button.activo { color: var(--s-luz); box-shadow: inset 0 3px 0 var(--acento); }
+  html.noche .mas-item { border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
+  html.noche .alm-accion { border: 1px solid var(--s-luz); background: var(--panel); color: var(--s-luz); }
+  html.noche .escaner-controles #escLuz[aria-pressed=true] { background: #f5c518; color: #1d2330; }
+  html.noche .cob-notas li { border: 1px solid var(--borde); background: var(--panel); }
+  html.noche .cob-notas li.marcada { border-color: var(--s-luz); background: #16292c; }
+  html.noche .logo-vista { background: #1e2638; border: 1px solid var(--borde); }
+  html.noche .cuadra { color: #a2e7f2; }
+  html.noche .no-cuadra { color: var(--peligro-luz); }
+  html.noche .renglon.cuadra { border-color: #2d565c; }
+  html.noche .renglon.no-cuadra { border-color: #5c312d; }
+  html.noche .grupo > summary { border-bottom: 1px solid #2d3e5c; }
+  html.noche .grupo[open] > summary { background: #192232; }
+  html.noche .fijo { background: #192232; border: 1px solid #2d3e5c; }
+  html.noche .etq.ok { background: #16292c; color: #a2e7f2; }
+  html.noche .texto-pedido { background: #192232; }
+  html.noche .mas-barato { color: #a2e7f2; }
+  html.noche body.con-menu .menu { border: 0; border-right: 1px solid var(--borde); }
+  html.noche body.con-menu .menu button { color: var(--texto); box-shadow: none; }
+  html.noche body.con-menu .menu button:hover { background: var(--hundido); }
+  html.noche body.con-menu .menu button.activo { background: var(--sc); color: var(--s-luz); box-shadow: inset 3px 0 0 var(--acento); }
+  html.noche body.con-menu .menu button.activo.por-otro, html.noche body.con-menu .menu #menuMas.activo.por-otro { background: none; color: var(--texto); box-shadow: none; }
+  html.noche body.con-menu .menu .menu-otros > button:first-child, html.noche body.con-menu .menu #menuMas { border-top: 1px solid var(--borde); }
+  html.noche body.con-menu .lista li.clic:hover { border-color: var(--s-luz); }
+  html.noche .tabla-marco { background: var(--panel); border: 1px solid var(--borde); }
+  html.noche table.tabla-datos th { background: var(--hundido); color: var(--suave); }
+  html.noche table.tabla-datos th.ordenar button { border: 0; background: none; color: inherit; }
+  html.noche table.tabla-datos th.ordenar button:hover { color: var(--s-luz); }
+  html.noche table.tabla-datos th.activo { color: var(--s-luz); }
+  html.noche table.tabla-datos tbody tr:last-child td { border-bottom: 0; }
+  html.noche table.tabla-datos tr.clic:hover td { background: var(--sc4); }
+  html.noche table.tabla-datos td.sku { color: var(--suave); }
+  html.noche table.tabla-datos td.vacio { color: var(--suave); }
+  html.noche .antes-despues th, html.noche .antes-despues td { border-bottom: 1px solid var(--borde); }
+  html.noche .antes-despues tr.cambia td { background: #16292c; }
+  html.noche .chip.activo { background: var(--acento); border-color: var(--s-luz); }
+  html.noche .engrane { border: 0; background: rgba(255, 255, 255, .15); color: #fff; }
+  html.noche .franja-avisos { border: 0; background: #18150c; color: #f8e2aa; }
+  html.noche .franja-avisos.urgente { background: #ffc94d; border-bottom: 2px solid #a84300; color: #432600; }
+  html.noche .lapiz { border: 0; background: #111f22; color: var(--s-luz); }
+  html.noche .lapiz:active { background: #111f22; }
+  html.noche .renglon-vendedor { border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
+  html.noche .gris, html.noche input.gris { background: #151d2b; color: var(--suave); }
+  html.noche .bien { background: #16292c; border-color: #2d565c; }
+  html.noche .btn-chico.lleno { background: var(--acento); border-color: var(--s-luz); color: #fff; }
+  html.noche button.btn.btn-wa { background: #14833b; }
+  html.noche .alcanza { border: 1px solid #2d565c; background: #16292c; color: var(--texto); }
+  html.noche button.alcanza { background: #2a2314; border-color: #f0b46c; }
+  html.noche .captura { border: 1px solid var(--borde); }
+  html.noche .resumen-credito .par { border-bottom: 1px solid var(--borde); }
+  html.noche .nota-caja label.enlace { color: var(--s-tinta); }
+  html.noche .fecha-cal { border: 1px solid var(--borde); background: #1e2638; color: var(--s-luz); }
+  html.noche .calendario { border: 1px solid var(--borde); background: var(--panel); }
+  html.noche .cal-cab button { border: 0; background: #141b28; }
+  html.noche .cal-dias button { border: 0; background: none; color: var(--texto); }
+  html.noche .cal-dias button.hoy { outline: 1px solid var(--s-luz); }
+  html.noche .cal-dias button.elegido { background: var(--acento); color: #fff; }
+  html.noche .cal-dias button:disabled { color: #b9bfca; }
+  html.noche .cal-sem { color: var(--suave); }
+  html.noche .etq.controlado { background: #18140c; color: #f8ddaa; border: 1px solid #e0a326; }
+  html.noche a.btn { background: var(--acento); color: #fff; }
+  html.noche .contador { background: #a84300; color: #fff; }
+  html.noche .btn-g { border: 2px solid #2e3e5c; background: #1e2638; color: #bdcbe8; }
+  html.noche .btn-g .g-ayuda { color: #b4bbc9; }
+  html.noche .btn-g.verde { background: var(--s); border-color: var(--s-luz); color: #fff; }
+  html.noche .btn-g.verde .g-ayuda { color: #e6ecf8; }
+  html.noche .btn-g.urge { border-color: #c2571a; background: #2e2416; }
+  html.noche .btn-g:disabled { background: #1e2227; border-color: #3c454e; color: #b6bbc0; }
+  html.noche .btn-g:focus-visible, html.noche .atajo:focus-visible { outline: 4px solid #f5a524; }
+  html.noche .facil-nav { background: var(--sc); border-bottom: 1px solid #2e3e5c; }
+  html.noche .facil-nav button { border: 2px solid var(--s-luz); background: #1e2638; color: var(--s-tinta); }
+  html.noche .facil-nav button:focus-visible { outline: 4px solid #f5a524; }
+  html.noche body.facil { color: #bdcbe8; }
+  html.noche body.facil label { color: #bac4da; }
+  html.noche body.facil input, html.noche body.facil select, html.noche body.facil textarea { border: 2px solid #8a97b3; }
+  html.noche body.facil .sub, html.noche body.facil .clave-auto { color: #b4bbc9; }
+  html.noche .f-pasos li { background: #141b28; color: #b4bbc9; }
+  html.noche .f-pasos li.hecho { background: #111f22; color: var(--s-tinta); }
+  html.noche .f-pasos li.aqui { background: var(--s); color: #fff; }
+  html.noche .f-renglon { background: #1e2638; border: 2px solid #2e3e5c; }
+  html.noche .f-renglon.falta { border-color: #c2571a; background: #34261a; }
+  html.noche .f-cant button { border: 2px solid var(--s-luz); background: var(--sc); color: var(--s-tinta); }
+  html.noche .cuentas { background: #192232; border: 1px solid var(--borde); }
+  html.noche .cuentas .par { border-bottom: 1px solid var(--borde); }
+  html.noche .cuentas .par:last-child { border-bottom: 0; }
+  html.noche .debe b { color: var(--s-tinta); }
+  html.noche .lista li.gasto.falta { border-color: #e8892b; background: #342819; }
+  html.noche .cifras > div { background: #192232; }
+  html.noche .cifras span { color: var(--suave); }
+  html.noche .barras .dia7 { background: none; color: var(--suave); }
+  html.noche .barras .dia7 i { background: var(--acento); }
+  html.noche .atajo { border: 1px solid var(--s-luz); background: #1e2638; color: var(--s-tinta); }
+  html.noche #soltar { border: 4px dashed #303d5a; background: rgba(0, 32, 96, .9); color: #fff; }
+  html.noche .pf-grupo { background: #16292c !important; border-color: #2d565c !important; }
+  html.noche .ic { fill: none; stroke: currentColor; }
+  html.noche .barra { background: var(--acento); }
+  html.noche .engrane { background: #1a55c6; }
+  html.noche .vista > h2:first-child, html.noche .vista > .volver-chico:first-child + h2, html.noche .vista > .titulo-lapiz:first-child, html.noche .vista > :is(#tbCab, .tb-cab):first-child { background: var(--s) linear-gradient(var(--s1), var(--s)); color: #fff; }
+  html.noche .vista > .volver-chico:first-child { border: 0; box-shadow: none; background: var(--acento); color: #fff; }
+  html.noche .vista > :is(#tbCab, .tb-cab):first-child .sub { color: #dbe6ff; }
+  html.noche .vista > h2:has(+ :is(.ve-secciones, .fa-secciones, .modos)) { background: var(--s) !important; }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) { background: var(--s) linear-gradient(var(--s1), var(--s)); }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) .tramo { border: 0; background: none; color: #e4ecff; }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) .tramo.activo { background: none; color: #fff; }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) .tramo.activo::after { background: var(--cielo); }
+  html.noche .grupo .contador { background: var(--sc); color: var(--s-tinta); }
+  html.noche .panel { border: 0; box-shadow: var(--sombra); }
+  html.noche .lista li, html.noche .mas-item, html.noche .alm-accion, html.noche .atajo, html.noche .btn-g, html.noche .f-renglon, html.noche .tabla-marco { border: 0; box-shadow: var(--sombra); }
+  html.noche .panel .lista li, html.noche .ventana .lista li, html.noche .resurtir-sec .lista li, html.noche .sugerencias li, html.noche .cob-notas li, html.noche .escaner .lista li { background: var(--plano); border: 1px solid var(--raya); box-shadow: none; }
+  html.noche .panel .lista li.falta, html.noche .lista li.falta { box-shadow: inset 0 0 0 1.5px #4c2724; }
+  html.noche .renglon.falta { box-shadow: var(--sombra), inset 0 0 0 1.5px #4c2724; }
+  html.noche .renglon.cuadra { box-shadow: var(--sombra), inset 0 0 0 1.5px #6cc3d1; }
+  html.noche .renglon.no-cuadra { box-shadow: var(--sombra), inset 0 0 0 1.5px #4c2724; }
+  html.noche .renglon.reciente { box-shadow: var(--sombra), 0 0 0 3px var(--s-luz); }
+  html.noche .ventana-cab h2 { color: var(--s-tinta); }
+  html.noche .ventana-x { color: #b0b7c5; }
+  html.noche .nota-caja.aviso-fuerte { background: #2f1a17; border-color: #5c312d; color: #ee9fa3; }
+  html.noche .resumen, html.noche .bien, html.noche .nota-caja.bien { background: #16292c; border-color: #2d565c; }
+  html.noche input, html.noche select, html.noche textarea { border: 1px solid #2d3d5c; background: var(--hundido); box-shadow: inset 0 1px 3px rgba(0,0,0,0.38); color: var(--texto); }
+  html.noche input[type=checkbox], html.noche input[type=radio] { box-shadow: none; }
+  html.noche input::placeholder, html.noche textarea::placeholder { color: #b0b7c5; }
+  html.noche input:focus-visible, html.noche select:focus-visible, html.noche textarea:focus-visible, html.noche button:focus-visible { outline: 3px solid #077d92; }
+  html.noche .btn-cam { border: 0; background: var(--acento); color: #fff; }
+  html.noche .btn-cam:active { background: var(--s2); }
+  html.noche .casilla { color: var(--texto); }
+  html.noche .casilla.interruptor input { border: 0; background: #75819b; }
+  html.noche .casilla.interruptor input::after { background: #1e2638; box-shadow: 0 1px 3px rgba(0,0,0,0.85); }
+  html.noche .casilla.interruptor input:checked { background: var(--tu); }
+  html.noche button.btn, html.noche a.btn { box-shadow: 0 2px 5px rgba(0,0,0,0.84); }
+  html.noche button.btn.sec { background: #141b28; color: #b4c3e6; box-shadow: none; }
+  html.noche .btn-chico { color: var(--s-tinta); box-shadow: 0 1px 2px rgba(0,0,0,0.36); }
+  html.noche .btn-chico.lleno { color: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.84); }
+  html.noche .lapiz { background: #111f22; color: #a1e8f3; }
+  html.noche .lapiz:active { background: #0c1618; }
+  html.noche .fecha-cal { background: #111f22; border-color: #2d565c; color: #a1e8f3; }
+  html.noche .etq.ok { background: #122325; color: #a2e7f2; }
+  html.noche .etq.pronto { background: #1c170e; color: #f7cba0; }
+  html.noche .etq.controlado { background: #ffb52e; color: #432600; border: 0; }
+  html.noche .contador, html.noche details.revisar .contador { background: #a84300; }
+  html.noche .franja-avisos { background: #18140c; color: #f8d8ad; }
+  html.noche .franja-avisos.urgente { background: #ffb52e; border-bottom: 0; color: #432600; }
+  html.noche .senal { background: #1c170e; color: #f8cca5; }
+  html.noche .seg { background: #141b28; box-shadow: inset 0 1px 3px rgba(0,0,0,0.6); }
+  html.noche .seg .chip { border: 0; background: none; color: #bac4da; }
+  html.noche .seg .chip.activo { background: var(--acento); color: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.85); }
+  html.noche .modo-conteo { background: #0d121b; }
+  html.noche .barra-abajo { border-top: 0; box-shadow: 0 -3px 14px rgba(0,0,0,0.43); }
+  html.noche .barra-abajo button.activo { box-shadow: none; }
+  html.noche .barra-abajo button.activo .ico { background: var(--acento); color: #fff; }
+  html.noche .aviso { background: #0e1a33; box-shadow: var(--sombra); }
+  html.noche .aviso.error { background: var(--peligro); }
+  html.noche .mas-item .ico, html.noche .alm-accion .ico { color: var(--s-luz); }
+  html.noche .alm-accion { color: var(--s-luz); }
+  html.noche .tipo { color: #fff; background: #4b5f8a; box-shadow: inset 0 1px 0 rgba(255,255,255,0.09), 0 3px 7px rgba(0,0,0,0.67); }
+  html.noche .t-med { background: #1a50d6 linear-gradient(#3f7dff, #1a50d6); }
+  html.noche .t-sol { background: #066b7d linear-gradient(#0c95a9, #066b7d); }
+  html.noche .t-iny { background: #6237bd linear-gradient(#8d63e6, #6237bd); }
+  html.noche .t-cur { background: #2c5792 linear-gradient(#4a7fc2, #2c5792); }
+  html.noche .t-equ { background: #3a4a78 linear-gradient(#5b6ea6, #3a4a78); }
+  html.noche .t-pro { background: #075a86 linear-gradient(#0f86c0, #075a86); }
+  html.noche .ren { border-top: 1px solid var(--raya); }
+  html.noche .ren:first-child { border-top: 0; }
+  html.noche .ren > .ic { color: var(--s-luz); }
+  html.noche .ren .rot { color: var(--suave); }
+  html.noche .cliente-venta { border: 0; background: none; }
+  html.noche .busca-grande > .ic { color: var(--s-luz); }
+  html.noche .busca-grande .buscador > input { border: 0; background: #1e2638; box-shadow: var(--sombra); }
+  html.noche .tit { color: var(--s-tinta); }
+  html.noche .pasos { background: #141b28; box-shadow: inset 0 1px 3px rgba(0,0,0,0.6); }
+  html.noche .pasos button { border: 0; background: var(--tu); color: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.84); }
+  html.noche .pasos input { border: 0; background: none; box-shadow: none; }
+  html.noche .cv-abajo { color: var(--suave); }
+  html.noche .precio { color: var(--texto); }
+  html.noche .cv-lote { border-top: 1px solid var(--raya); color: var(--suave); }
+  html.noche .edita { background: var(--marino); color: #fff; box-shadow: 0 6px 16px rgba(0,0,0,0.84); }
+  html.noche .edita label, html.noche body.facil .edita label { color: #fff; }
+  html.noche .din { background: #1e2638; }
+  html.noche .din i { color: #b4bbc9; }
+  html.noche .din input, html.noche body.facil .din input { border: 0; background: #1e2638; }
+  html.noche .edita dl { color: #d3defa; }
+  html.noche .edita dd { color: #fff; }
+  html.noche .edita .bajo { color: #ffd982; }
+  html.noche .edita-botones button { border: 0; background: #29457c; color: #fff; }
+  html.noche .edita-botones .ok { background: #1e2638; color: var(--s-luz); }
+  html.noche .alerta { background: #2f1a17; color: #ee9fa3; box-shadow: inset 0 0 0 1.5px #4c2724; }
+  html.noche .alerta p .ic { color: var(--peligro-luz); }
+  html.noche .btn-rojo { border: 0; background: var(--peligro); color: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.85); }
+  html.noche .cobro { background: #05276e linear-gradient(#0a2f7d, #002060); color: #fff; box-shadow: 0 -2px 10px rgba(0,0,0,0.48), 0 8px 20px rgba(0,0,0,0.84); }
+  html.noche .cobro .total-venta .sub { color: #d3defa; }
+  html.noche .cobro .alerta, html.noche .cobro .nota-caja { color: #ee9fa3; }
+  html.noche .cobro .nota-caja { color: var(--texto); }
+  html.noche .cobro-otra { color: #d3defa; }
+  html.noche .btn-blanco { border: 0; background: #1e2638; color: var(--s-luz); box-shadow: 0 2px 6px rgba(0,0,0,0.72); }
+  html.noche .sin-producto { background: var(--plano); border: 1px solid var(--raya); }
+  html.noche .cifras > div, html.noche .cuentas { background: var(--plano); }
+  html.noche .cifras b { color: var(--s-tinta); }
+  html.noche .atajo .ic, html.noche .btn-g .ic { color: var(--s-luz); }
+  html.noche .btn-g.verde { background: var(--s) linear-gradient(var(--s1), var(--s)); }
+  html.noche .btn-g.verde .ic { color: #fff; }
+  html.noche .btn-g.urge { box-shadow: var(--sombra), inset 0 0 0 2px #d98a00; background: #2a2314; }
+  html.noche .btn-g:disabled { box-shadow: none; }
+  html.noche .btn-g:focus-visible, html.noche .atajo:focus-visible, html.noche .facil-nav button:focus-visible { outline-color: #077d92; }
+  html.noche .facil-nav { border-bottom: 0; background: var(--acento); }
+  html.noche .facil-nav button { border: 0; }
+  html.noche body.facil input[type=checkbox] { border: 0; }
+  html.noche .f-renglon { box-shadow: var(--sombra); }
+  html.noche .f-renglon.falta { box-shadow: var(--sombra), inset 0 0 0 2px #4c2724; background: #1e2638; }
+  html.noche .f-cant button { border: 0; background: var(--tu); color: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.84); }
+  html.noche .tabla-datos th { background: var(--hundido); }
+  html.noche .menu.barra-abajo { box-shadow: var(--sombra); }
+  html.noche body.con-menu .menu { box-shadow: 3px 0 14px rgba(0,0,0,0.29); border-right: 0; }
+  html.noche body.con-menu .menu button.activo { background: var(--sc); box-shadow: none; }
+  html.noche body.con-menu .menu button.activo.por-otro .ico, html.noche body.con-menu .menu #menuMas.activo.por-otro .ico { background: none; color: inherit; }
+  html.noche .c-ven { --sc: #171e2e; --sb: #2d3d5c; --sc4: #1a2235; --sc7: #182032; --hundido: #192132; --banda: #192333; --seg: #141a28; --sb4: #2d3e5c; --s-luz: #7aa7ff; --s-tinta: #b1c7f6; }
+  html.noche body.c-ven { --fondo: #131a27; }
+  html.noche .c-pro { --sc: #142629; --sb: #86c6d1; --sc4: #193033; --sc7: #162b2e; --hundido: #172c30; --banda: #182d31; --seg: #121f24; --sb4: #2d555c; --s-luz: #80e7f9; --s-tinta: #b1ecf6; }
+  html.noche body.c-pro { --fondo: #111f22; }
+  html.noche .c-cli { --sc: #221730; --sb: #422d5c; --sc4: #261a36; --sc7: #251932; --hundido: #241934; --banda: #241a34; --seg: #19152a; --sb4: #422d5c; --s-luz: #b996e3; --s-tinta: #d1b8ef; }
+  html.noche body.c-cli { --fondo: #1b1326; }
+  html.noche .c-fac { --sc: #151d2b; --sb: #97a7ca; --sc4: #1a2334; --sc7: #17202f; --hundido: #182031; --banda: #191f32; --seg: #131a26; --sb4: #2f3c5b; --s-luz: #7aa7ff; --s-tinta: #b1c9f6; }
+  html.noche body.c-fac { --fondo: #121721; }
+  html.noche .barra { background: var(--s) linear-gradient(var(--s1), var(--s)); }
+  html.noche .engrane { background: rgba(255,255,255,.18); }
+  html.noche .engrane.token { color: #fff; }
+  html.noche .vista > h2:first-child, html.noche .vista > .volver-chico:first-child + h2, html.noche .vista > .titulo-lapiz:first-child, html.noche .vista > :is(#tbCab, .tb-cab):first-child { background: var(--banda); color: var(--s-tinta); box-shadow: 0 6px 14px rgba(0,0,0,0.29); }
+  html.noche .vista > .volver-chico:first-child { background: var(--banda); color: var(--s-tinta); }
+  html.noche .vista > :is(#tbCab, .tb-cab):first-child .sub { color: var(--suave); }
+  html.noche .vista > h2 > .ic:first-child { color: var(--s-luz); }
+  html.noche .vista > h2:has(+ :is(.ve-secciones, .fa-secciones, .modos)) { background: var(--banda) !important; box-shadow: none; }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) { background: var(--banda); box-shadow: 0 6px 14px rgba(0,0,0,0.29); }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) .tramo { color: #b7bfd0; }
+  html.noche :is(.ve-secciones, .fa-secciones, .modos) .tramo.activo { color: var(--s-tinta); }
+  html.noche button.btn, html.noche a.btn { background: var(--s); }
+  html.noche button.btn.peligro { background: var(--peligro); }
+  html.noche button.btn.sec { background: var(--sc); color: var(--s-tinta); box-shadow: inset 0 0 0 1.5px var(--sb); }
+  html.noche .btn-chico { color: var(--s-tinta); border-color: var(--sb); }
+  html.noche .btn-chico.lleno { background: var(--s); border-color: var(--s-luz); color: #fff; }
+  html.noche button.enlace { color: var(--s-tinta); }
+  html.noche .btn-cam, html.noche .btn-cam:active { background: var(--sc); color: var(--s-luz); box-shadow: inset 0 0 0 1.5px var(--sb); }
+  html.noche .lapiz, html.noche .lapiz:active, html.noche .fecha-cal { background: var(--sc); color: var(--s-tinta); border: 0; box-shadow: inset 0 0 0 1.5px var(--sb); }
+  html.noche .seg { background: var(--seg); }
+  html.noche .seg .chip.activo { background: #1e2638; color: var(--s-tinta); box-shadow: inset 0 0 0 2px var(--s-luz), 0 2px 5px rgba(0,0,0,0.48); }
+  html.noche .modo-conteo { background: var(--seg); }
+  html.noche .chip.activo { background: var(--sc); border-color: var(--s-luz); color: var(--s-tinta); }
+  html.noche .tramos:not(.ve-secciones, .fa-secciones, .modos) .tramo.activo { background: var(--sc); color: var(--s-tinta); border-color: var(--s-luz); }
+  html.noche .cobro { background: #1e2638; color: var(--texto); box-shadow: 0 -2px 14px rgba(0,0,0,0.53), inset 0 0 0 1.5px var(--sb); }
+  html.noche .cobro .total-venta .sub { color: var(--suave); }
+  html.noche .cobro .total-venta b { color: var(--s-tinta); }
+  html.noche .cobro-otra { color: var(--suave); }
+  html.noche .btn-blanco { background: var(--s); color: #fff; }
+  html.noche .pasos { background: var(--sc); }
+  html.noche .pasos button, html.noche .f-cant button { background: var(--s); color: #fff; }
+  html.noche .edita { background: #1e2638; color: var(--texto); box-shadow: 0 6px 16px rgba(0,0,0,0.6), inset 0 0 0 2px var(--s-luz); }
+  html.noche .edita label, html.noche body.facil .edita label { color: var(--s-tinta); }
+  html.noche .din, html.noche .din input, html.noche body.facil .din input { background: var(--hundido); }
+  html.noche .edita dl { color: var(--suave); }
+  html.noche .edita dd { color: var(--texto); }
+  html.noche .edita .bajo { color: #f7c796; }
+  html.noche .edita-botones button { background: var(--sc); color: var(--s-tinta); box-shadow: inset 0 0 0 1.5px var(--sb); }
+  html.noche .edita-botones .ok { background: var(--s); color: #fff; box-shadow: none; }
+  html.noche .ren > .ic, html.noche .busca-grande > .ic, html.noche .mas-item .ico, html.noche .alm-accion .ico, html.noche .atajo .ic, html.noche .btn-g .ic { color: var(--s-luz); }
+  html.noche .grupo .contador { background: var(--sc); color: var(--s-tinta); }
+  html.noche .panel .lista li, html.noche .ventana .lista li, html.noche .sugerencias li, html.noche .cob-notas li, html.noche .escaner .lista li { background: var(--sc4); border-color: var(--sb4); }
+  html.noche .sin-producto, html.noche .cuentas { background: var(--sc4); }
+  html.noche .cifras > div { background: var(--sc); }
+  html.noche .cifras b { color: var(--s-tinta); }
+  html.noche .cliente-elegido, html.noche .resumen { background: var(--sc); border-color: var(--sb); }
+  html.noche .cob-notas li.marcada { border-color: var(--s-luz); background: var(--sc); }
+  html.noche .pf-grupo { background: var(--sc) !important; border-color: var(--sb) !important; }
+  html.noche .t-iny { background: #0a6a55 linear-gradient(#0f8f74, #0a6a55); }
+  html.noche .casilla.interruptor input:checked { background: var(--s); }
+  html.noche .btn-g.verde .ic { color: #fff; }
+  html.noche .menu button .ico { color: var(--s-luz); }
+  html.noche .menu button.activo { color: var(--s-tinta); }
+  html.noche .barra-abajo button.activo .ico { background: var(--sc); color: var(--s-luz); box-shadow: inset 0 0 0 2px var(--s-luz); }
+  html.noche .sello { color: #fff; background: var(--s) linear-gradient(var(--s1), var(--s)); box-shadow: 0 3px 7px rgba(0,0,0,0.6); }
+  html.noche .mas-item .ico { background: var(--sc); }
+  html.noche .cliente-caja { border: 2px solid var(--sb); background: var(--sc7); box-shadow: var(--sombra); }
+  html.noche .cliente-caja .quien-es { color: var(--s-tinta); }
+  html.noche .cliente-caja .cliente-venta { border: 0; background: none; }
+  html.noche .cliente-caja .acciones .btn-chico { background: #1e2638; }
+  html.noche .cliente-caja input[type=search] { background: #1e2638; }
+  html.noche .cliente-caja .lista li { background: #1e2638; }
+  html.noche .rs { background: #1e2638; box-shadow: var(--sombra), inset 0 0 0 1.5px #edbf5e; }
+  html.noche .rs-cab { background: #302918; color: #f8d8aa; box-shadow: inset 0 0 0 1.5px #edbf5e; }
+  html.noche .rs-cab .contador { background: none; color: #f7c796; }
+  html.noche .rs-cab b > .ic { color: #f6cb8a; }
+  html.noche .rs-cab button { border: 0; background: #1e2638; box-shadow: inset 0 0 0 1.5px #edbf5e; color: #f8d8aa; }
+  html.noche .rs-fila { border-bottom: 1px solid var(--raya); }
+  html.noche .rs-fila .rs-hay { color: var(--suave); }
+  html.noche .rs-fila .falta-n { color: #f7cba0; }
+  html.noche .rs-fila .etq { background: #1c170e; color: #f7cba0; }
+  html.noche .rs-pie { border-top: 1px solid var(--raya); color: var(--suave); }
+  html.noche .ventana.completa { background: #1e2638; }
+  html.noche .ventana.completa .ventana-caja { box-shadow: none; }
+  html.noche .ventana.completa .ventana-cab { background: #302918; box-shadow: inset 0 -1.5px 0 #edbf5e; }
+  html.noche .ventana.completa .ventana-cab h2 { color: #f8d8aa; }
+  html.noche .completa .rs-orden { color: var(--suave); }
+  html.noche .completa .rs-abajo { box-shadow: 0 -3px 14px rgba(0,0,0,0.43); }
+  html.noche li[data-cat] > details > summary { color: var(--texto); }
+  html.noche li[data-cat] > details > summary::after { border: solid var(--s-luz); border-width: 0 2.5px 2.5px 0; }
+  html.noche li[data-cat] > details[open] > summary { background: var(--sc); }
+  html.noche .lt { background: #1e2638; box-shadow: var(--sombra); }
+  html.noche .lt-cab { background: var(--sc); color: var(--s-tinta); box-shadow: inset 0 -1.5px 0 var(--sb); }
+  html.noche .lista.lt-lista li { border: 0; border-bottom: 1px solid var(--raya); background: none; box-shadow: none; }
+  html.noche .lista.lt-lista li:last-child { border-bottom: 0; }
+  html.noche .lt-fila { border: 0; background: none; color: var(--texto); }
+  html.noche .lt-nom .sku { color: var(--suave); }
+  html.noche .cad.pronto { background: #1c170e; color: #f7cba0; }
+  html.noche .cad.caduca { background: #2f1a17; color: #ee9fa3; }
+  html.noche .lt-mas { background: var(--sc); }
+  html.noche .lt-mas .btn-chico { background: #1e2638; }
+  html.noche .ph button { border: 0; background: none; color: #b0b7c5; }
+  html.noche .ph .asa { background: var(--sc); color: var(--s-tinta); }
+  html.noche .panel.destino { box-shadow: 0 0 0 4px var(--s-luz), var(--sombra); background: var(--sc); }
+  html.noche .fijo-arriba { box-shadow: var(--sombra), inset 0 0 0 1.5px #edbf5e; background: #362e1a; }
+  html.noche .fijo-arriba .sello { background: #1c170e; color: #f7c796; box-shadow: none; }
+  html.noche .fijo-arriba .lista li { background: #1e2638; border-color: #5c4e2d; }
+  html.noche .fijo-arriba.nada { box-shadow: var(--sombra); background: #1e2638; }
+  html.noche .fijo-arriba.nada .sello { background: var(--sc); color: var(--s-luz); }
+  html.noche .escoge { color: #bac4da; }
+  html.noche .escoge .btn-chico { background: #1e2638; }
+  html.noche .dato { color: var(--s-tinta); }
+  html.noche .dato small { color: var(--suave); }
+  html.noche .filas li { border-top: 1px solid var(--raya); }
+  html.noche .horiz svg { background: var(--sc); }
+  html.noche .horiz rect { fill: var(--s-luz); }
+  html.noche .fa-quien { color: var(--s-tinta); }
+  html.noche .fa-quien .ic { color: var(--s-luz); }
+  html.noche .barras .dia7 i { background: var(--s); }
+  html.noche .vista > h2:has(+ :is(.ve-secciones, .fa-secciones, .modos)) { box-shadow: none; }
+  html.noche body.con-menu .menu button.activo { background: var(--sc); color: var(--s-tinta); box-shadow: none; }
+  html.noche body.con-menu .menu button.activo .ico { background: none; box-shadow: none; }
+  html.noche body.con-menu .menu button.activo.por-otro { background: none; }
+  html.noche body.con-menu .menu .grupo-menu { color: var(--s-tinta); }
+  html.noche body.con-menu .menu .menu-otros > button:first-child, html.noche body.con-menu .menu #menuMas { border-top: 0; }
+  html.noche .ph button:hover { background: var(--sc); color: var(--s-tinta); }
+  html.noche .vp-cab .btn-chico { background: #1e2638; }
+  html.noche .vp-cab .btn-chico .ic { color: var(--s-luz); }
+  html.noche .vp-barra button { border: 0; background: none; color: var(--suave); }
+  html.noche .vp-barra button:not(:first-child)::before { background: var(--sb); }
+  html.noche .vp-barra button.hecho:not(:first-child)::before, html.noche .vp-barra button.aqui:not(:first-child)::before { background: var(--s); }
+  html.noche .vp-barra .vp-n { background: #1e2638; box-shadow: inset 0 0 0 2px var(--sb); color: var(--s-tinta); }
+  html.noche .vp-barra .hecho .vp-n { background: var(--sc); box-shadow: inset 0 0 0 2px var(--s-luz); }
+  html.noche .vp-barra .aqui .vp-n { background: var(--s); color: #fff; box-shadow: none; }
+  html.noche .vp-barra .vp-t b { color: var(--texto); }
+  html.noche .vp-barra .aqui .vp-t b { color: var(--s-tinta); }
+  html.noche .vp-barra .vp-t small { color: var(--suave); }
+  html.noche .dato-fijo b { color: var(--s-tinta); }
+  html.noche .vista > :is(#tbCab, .tb-cab):first-child h2 small, html.noche .cab-pc :is(#tbCab, .tb-cab) h2 small { color: var(--suave); }
+  html.noche .con-modo .btn-chico { background: #1e2638; }
+  html.noche .cliente-caja .aviso-deuda { color: var(--suave); }
+  html.noche .panel.ini h4.mal { color: var(--peligro, #e49591); }
+  html.noche .filas li.clic:focus-visible { outline: 3px solid #b45f00; }
+  html.noche .contador.gris { background: var(--sc); color: var(--s-tinta); }
+  html.noche .etq.ok { background: #112322; color: #a6e8f4; }
+  html.noche .fichas:focus-visible { outline: 3px solid #077d92; }
+  html.noche .punto { border: 0; background: none; }
+  html.noche .punto::before { background: #8f7fae; }
+  html.noche .punto[aria-current=true]::before { background: #6b2fb3; }
+  html.noche .flecha { border: 0; background: #1e2638; color: #bea1e2; }
+  html.noche .otro { border: 1px solid #402d5c; background: #1e2638; color: #bea1e2; }
+  html.noche .con-quien { border: 1px solid var(--sb); background: #1e2638; color: var(--s-tinta); }
+  html.noche .alta-lugar .ic { color: var(--s-luz); }
+  html.noche .vista > .nota-cab { background: var(--banda); box-shadow: 0 6px 14px rgba(0,0,0,0.29); }
+  html.noche .nota-cab h2 { color: var(--s-tinta); }
+  html.noche .nota-cab .quien-es { color: var(--suave); }
+  html.noche .nota-cab .btn-chico { background: #1e2638; }
+  html.noche .vuelve { border: 0; background: var(--sc); color: var(--s-tinta); }
+  html.noche .debes { border: 1px solid #efc66b; background: #2a2314; color: #f8e1ae; }
+  html.noche .arma-va.ya { color: #9de5f2; }
+  html.noche .arma label { color: inherit; }
+  html.noche .arma-n small { color: var(--suave); }
+  html.noche .arma li.ok { background: #162b2e; }
+  html.noche .sale-pend { color: #f7cba0; }
+  html.noche .sale-quita { color: #e49591; }
+  html.noche .origen label { border: 1px solid var(--sb); background: #1e2638; color: inherit; }
+  html.noche .salida { border: 1px solid var(--sb); background: #1e2638; color: inherit; }
+  html.noche .salida b { color: var(--s-tinta); }
+  html.noche .salida.si { border: 2px solid var(--s-luz); background: var(--sc4); }
+  html.noche .monto > summary small { color: var(--suave); }
+  html.noche .g-bien { fill: var(--s-luz); background: var(--s); }
+  html.noche .g-mal { fill: #e1918b; background: #c62f24; }
+  html.noche .g-mes .g-barra { fill: var(--s-luz); }
+  html.noche .g-mes .g-toque { fill: transparent; }
+  html.noche .g-mes .sel .g-barra { fill: #f5c289; }
+  html.noche .g-eje { color: var(--suave); }
+  html.noche .sop-dos .btn-chico { background: #1e2638; }
+  html.noche .estado-bien { color: var(--s-tinta); }
+  html.noche .estado-bien.error-txt { color: #e49591; }
+  html.noche .tecnico { background: var(--hundido); }
+  html.noche .con-img { color: var(--s-tinta); }
+  html.noche .foto-abre { border: 0; background: none; }
+  html.noche .visor { background: #0b1220; }
+  html.noche .visor-bot button { border: 1px solid #303d5a; background: rgba(11,18,32,.8); color: #fff; }
+  html.noche .visor-bot button:focus-visible { outline: 3px solid #ffcf70; }
+  html.noche .info-b { border: 0; background: none; color: var(--s-luz); }
+  html.noche .info-b[aria-expanded="true"] { background: var(--sc); }
+  html.noche .info-mas { background: var(--sc); color: var(--texto); }
+  html.noche .grupo-r { color: var(--s-tinta); }
+  html.noche .cob-av > summary { color: var(--s-tinta); }
+  html.noche .dash > .panel.mueve { box-shadow: 0 18px 44px rgba(0,0,0,0.82), 0 0 0 3px var(--s-luz); }
+  html.noche .hueco-t { border: 2px dashed var(--s-luz); background: var(--sc); }
+  html.noche .fantasma { background: var(--fondo); }
+  html.noche .fantasma.c-pro { --fondo: #101f21; }
+  html.noche .fantasma.c-cli { --fondo: #1b1326; }
+  html.noche .fantasma.c-fac { --fondo: #121721; }
+  html.noche .barra { background: var(--sc7); color: var(--s-luz); box-shadow: inset 0 -1px 0 var(--sb4); }
+  html.noche .barra::before { background: var(--s) linear-gradient(var(--s1), var(--s)); }
+  html.noche .barra .quien { color: var(--s-tinta); }
+  html.noche .barra .engrane { background: var(--sc); color: var(--s-tinta); box-shadow: inset 0 0 0 1px var(--sb4); }
+}
+@media screen and (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  html.noche button.btn.sec:not(:disabled):hover, html.noche .btn-chico:not(.lleno):not(:disabled):hover, html.noche .lapiz:hover, html.noche .btn-cam:hover { background: var(--sc); box-shadow: inset 0 0 0 2px var(--s-luz); }
+  html.noche .chip:not(.activo):hover, html.noche .tramo:not(.activo):hover, html.noche .info-b:hover, html.noche .ventana-x:hover, html.noche .vp-barra button:hover .vp-n { background: var(--sc); color: var(--s-tinta); }
+  html.noche button.enlace:hover, html.noche a.enlace:hover { background: var(--sc); }
+  html.noche summary:hover { color: var(--s-luz); }
+  html.noche body.con-menu .menu button:not(.activo):hover { background: var(--sc7); box-shadow: inset 0 0 0 1.5px var(--sb4); }
+  html.noche body.con-menu .barra .engrane:hover { background: var(--sb4); }
+  html.noche body:not(.con-menu) .barra .engrane:hover { background: var(--sb4); }
+  html.noche li.clic:hover, html.noche .panel.clic:hover, html.noche button.clic:hover, html.noche .atajo:hover, html.noche .btn-g:hover, html.noche .mas-item:hover, html.noche .alm-accion:hover { background-color: var(--sc7); box-shadow: 0 0 0 2px var(--s-luz), var(--sombra); }
+  html.noche .filas li.clic:hover { box-shadow: none; background: var(--sc); }
+  html.noche tr.clic:hover td { background: var(--sc4); box-shadow: inset 0 2px 0 var(--sb), inset 0 -2px 0 var(--sb); }
+}
+@media screen and (min-width: 1024px) {
+  html.noche :is(button, a, summary, .clic, [tabindex]):focus-visible { outline: 3px solid var(--s-luz); }
+  html.noche .btn:focus-visible, html.noche .cobro :focus-visible { outline-color: var(--s-luz); }
+  html.noche .estado-datos.flota { background: var(--panel); color: var(--suave); box-shadow: var(--sombra-chica); }
+  html.noche .actualiza { box-shadow: var(--sombra); }
+  html.noche .falla-ok { background: #152b1b; color: #b3e6c6; }
+  html.noche .pildora { border: 0; background: var(--sc); color: var(--s-tinta); }
+  html.noche .pildora.activo { background: #0e1a33; color: #fff; }
+  html.noche .anillo circle { fill: none; }
+  html.noche .anillo .a-fondo { stroke: #e6ecf8; }
+  html.noche .anillo .a-bien { stroke: var(--s-luz); }
+  html.noche .anillo .a-num { color: var(--s-tinta); }
+  html.noche .g-pronto { fill: #f4c97d; background: #d98a00; color: #432600; }
+  html.noche .horiz rect.g-bien { fill: var(--s-luz); }
+  html.noche .horiz rect.g-pronto { fill: #f4c97d; }
+  html.noche .horiz rect.g-mal { fill: #e1918b; }
+  html.noche .horiz.apilada small { color: var(--suave); }
+  html.noche body.vidrio::before { background: radial-gradient(60vmax 45vmax at 0% 18%, var(--mancha1), transparent 70%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 70%), radial-gradient(50vmax 40vmax at 25% 100%, var(--mancha3), transparent 70%), var(--fondo); }
+  html.noche body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.18); }
+  html.noche body.vidrio.c-pro { --mancha1: rgba(6,107,125,.36); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(6,150,120,.2); }
+  html.noche body.vidrio.c-cli { --mancha1: rgba(107,47,179,.3); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(190,80,160,.18); }
+  html.noche body.vidrio.c-fac { --mancha1: rgba(0,32,96,.3); --mancha2: rgba(36,90,197,.22); --mancha3: rgba(7,125,146,.18); }
+  html.noche body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), html.noche body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), html.noche body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), html.noche body.vidrio .f-renglon:where(:not(.falta)) { background-color: rgba(30,39,60,0.7); background-image: linear-gradient(135deg, rgba(30,39,60,0.55), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09), 0 8px 24px rgba(0,0,0,0.31); }
+  html.noche body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)) { background-color: rgba(30,39,60,0.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09), 0 2px 8px rgba(0,0,0,0.19); }
+  html.noche body.vidrio .dash > .panel.mueve { background-color: var(--panel); background-image: none; }
+  html.noche body.vidrio .barra-abajo, html.noche body.vidrio.con-menu .menu { background-color: rgba(30,39,60,0.72); }
+  html.noche body.vidrio .fantasma { background: var(--fondo); }
+}
+@media screen and (min-width: 1024px) {
+  html.noche { color-scheme: dark; --peligro-luz: #ff9d97; --s-luz: #8fb2ff; --s-tinta: #c3d5ff; }
+  html.noche body.vidrio { --mancha1: rgba(36,90,197,.26); --mancha2: rgba(7,125,146,.18); --mancha3: rgba(107,47,179,.16); }
+  html.noche .pildora.activo { background: #e6ecf8; color: #0e1a33; }
+  html.noche .aviso:not(.error) { background: #2b3653; box-shadow: 0 8px 24px rgba(0,0,0,.6); }
+  html.noche .logo-entrar { padding: 14px; border-radius: 18px; background: #f4f7fd; }
+  html.noche .g-bien { fill: var(--s-luz); background: var(--s-luz); }
+  html.noche .g-mal { fill: #ff6f66; background: #ff6f66; }
+  html.noche .g-pronto { fill: #f0a828; background: #f0a828; }
+  html.noche .horiz rect:not([class]) { fill: var(--s-luz); }
+  html.noche .anillo .a-bien { stroke: var(--s-luz); }
+  html.noche .anillo .a-fondo { stroke: var(--sb4); }
+  html.noche .falla-ok { background: #15361f; color: #c6f0d2; }
+  html.noche img.captura, html.noche .foto-abre img { filter: brightness(.9); }
+}
+/* ---------- fin del modo noche ---------- */

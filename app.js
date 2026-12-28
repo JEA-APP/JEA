@@ -35,7 +35,7 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '19';
+  var VERSION_APP = '20';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -253,6 +253,15 @@
     return g ? { fecha: g.fecha, data: g.txt !== undefined ? JSON.parse(g.txt) : g.data } : null;
   }
 
+  // v20: lo que solo dura mientras se actualiza flota encima (no ocupa renglón): así al quitarse nada sube de golpe.
+  var PASAJERO = /(actualizando|cargando[^.]*|enviando)…/i;
+  /** flota: sin decirlo, flota si el texto es de algo que se está haciendo. */
+  function decirEstado(el, texto, flota) {
+    if (!el) return;
+    el.textContent = texto;
+    el.classList.toggle('flota', !!texto && (flota === undefined ? PASAJERO.test(texto) : !!flota));
+  }
+
   /** Rótulo de "guardado de hace…" sobre una lista o un cuadro (texto vacío: se quita). Mientras está, los botones de dinero y mercancía esperan. */
   function rotuloViejo(el, texto, bloquear) {
     if (!el) return;
@@ -262,7 +271,7 @@
     Array.prototype.forEach.call(el.querySelectorAll('[data-espera]'), function (b) { b.disabled = false; b.removeAttribute('data-espera'); });
     if (!texto) return;
     var d = document.createElement('div');
-    d.className = 'sub estado-datos rotulo-viejo'; d.setAttribute('role', 'status'); d.textContent = texto;
+    d.className = 'sub estado-datos rotulo-viejo' + (PASAJERO.test(texto) ? ' flota' : ''); d.setAttribute('role', 'status'); d.textContent = texto;
     if (el.tagName === 'UL') el.parentNode.insertBefore(d, el); else el.insertBefore(d, el.firstChild);
     el._rotulo = d;
     if (bloquear) Array.prototype.forEach.call(el.querySelectorAll(el.dataset.bloquea ? 'input, select, button' : '[data-fresco], form button[type=submit]'), function (b) { if (!b.disabled) { b.disabled = true; b.setAttribute('data-espera', '1'); } });
@@ -277,12 +286,15 @@
     var g = guardadoDe(accion, datos), antes = '';
     if (g) {
       antes = JSON.stringify(g.data);
-      try { pintar(g.data, true); rotuloViejo(caja(), 'Guardado de ' + haceCuanto(g.fecha) + ' · actualizando…', true); } catch (e) { g = null; }
+      try { pintar(g.data, true); rotuloViejo(caja(), 'Guardado de ' + haceCuanto(g.fecha) + ' · actualizando…', true); } catch (e) { anotarError(e); g = null; }
     }
     return llamar(accion, datos).then(function (r) {
       var el = caja();
       if (!el) return r;
-      if (!g || JSON.stringify(r) !== antes) pintar(r, false);
+      // v20: si algo falla al dibujar, en esa parte sale el aviso con "Intentar otra vez" (antes se quedaba en "Cargando…").
+      if (!g || JSON.stringify(r) !== antes) {
+        try { pintar(r, false); } catch (e) { anotarError(e); fallaEnCaja(el, function () { alInstante(accion, datos, caja, pintar, alFallar); }); return r; }
+      }
       rotuloViejo(caja(), estado.sinSenal && g ? 'Sin señal: datos de ' + haceCuanto(g.fecha) + '.' : '');
       return r;
     }, function (e) {
@@ -326,7 +338,7 @@
    */
   function errorTexto(e) {
     if (e && (e.servidor || e.local) && e.message) return e.message;
-    if (e && !e.servidor && !e.local) anotarError(e); // v18: le llega a Soporte solo
+    if (e && !e.servidor && !e.local) { anotarError(e); setTimeout(quitarCargando, 60); } // v18: le llega a Soporte solo
     return 'Algo falló en la pantalla. Intenta de nuevo; si se repite, cierra y vuelve a abrir la app.';
   }
 
@@ -336,8 +348,58 @@
   function vigente(gen) { return gen === estado.gen; }
 
   // Último recurso: ningún error técnico se muestra tal cual.
-  window.addEventListener('error', function (ev) { anotarError(ev && (ev.error || ev.message)); if (estado.listo) avisar(errorTexto({ local: true }), true); });
-  window.addEventListener('unhandledrejection', function (ev) { if (estado.listo) avisarError(ev && ev.reason); });
+  window.addEventListener('error', function (ev) { anotarError(ev && (ev.error || ev.message)); if (estado.listo) avisar(errorTexto({ local: true }), true); revisarEnBlanco(); });
+  window.addEventListener('unhandledrejection', function (ev) { var e = ev && ev.reason; if (estado.listo) avisarError(e); if (e && !e.servidor && !e.local && e.codigo !== 'CAMBIO') revisarEnBlanco(); });
+
+  // ---------- v20: pantalla de error propia ----------
+  //
+  // En vez de quedarse en blanco, en "Cargando…" o con un texto técnico, sale una pantalla que lo dice en claro y deja
+  // intentar otra vez. Que algo "quedó guardado" solo se dice cuando de verdad se guardó. El error le llega solo a
+  // Soporte (anotarError) con quién, en qué sección y con qué versión; nunca lleva datos de clientes ni costos.
+
+  /** op: { titulo, guardado (solo si se guardó), texto, boton, otra, inicio } */
+  function pantallaFalla(op) {
+    op = op || {};
+    estado.repintar = null; estado.alSoltar = null; estado.alPaso = null;
+    $vista.innerHTML = '<div class="panel falla" role="alert"><h2>' + esc(op.titulo || 'Algo falló en esta pantalla') + '</h2>' +
+      (op.guardado ? '<p class="falla-ok">' + esc(op.guardado) + '</p>' : '') +
+      '<p>' + esc(op.texto || 'El aviso le llega solo a Soporte.') + '</p>' +
+      '<button type="button" class="btn" id="faOtra">' + esc(op.boton || 'Intentar otra vez') + '</button>' +
+      (op.inicio === false ? '' : '<button type="button" class="btn sec" id="faInicio">Ir al inicio</button>') + '</div>';
+    document.getElementById('faOtra').onclick = op.otra || function () { mostrar(history.state); };
+    var i = document.getElementById('faInicio');
+    if (i) i.onclick = function () { ir(stInicio()); };
+    alTope();
+  }
+  /** La falla es de una sola parte (una lista, un cuadro): el aviso va ahí y lo demás sigue sirviendo. */
+  function fallaEnCaja(el, otra) {
+    var donde = /^(TBODY|TABLE)$/.test(el.tagName) ? (el.closest('.tabla-scroll') || el.parentNode) : el;
+    var ya = donde.parentNode && donde.parentNode.querySelector(':scope > .falla-parte');
+    if (ya) ya.parentNode.removeChild(ya);
+    var d = document.createElement('div');
+    d.className = 'nota-caja falla-parte'; d.setAttribute('role', 'alert');
+    d.innerHTML = 'No se pudo mostrar esta parte. El aviso le llega solo a Soporte. <button type="button" class="btn-chico">Intentar otra vez</button>';
+    d.querySelector('button').onclick = function () { if (d.parentNode) d.parentNode.removeChild(d); otra(); };
+    donde.parentNode.insertBefore(d, donde);
+  }
+  /** Tras una falla de la app, nada se queda en "Cargando…": ahí se dice y se puede intentar otra vez. */
+  function quitarCargando() {
+    Array.prototype.forEach.call($vista.querySelectorAll('li, p, td'), function (el) {
+      if (el.children.length || el.textContent.trim() !== 'Cargando…') return;
+      el.innerHTML = '<span class="falla-parte" role="alert">No se pudo mostrar esta parte. <button type="button" class="btn-chico">Intentar otra vez</button></span>';
+      el.querySelector('button').onclick = function () { mostrar(history.state); };
+    });
+  }
+  function vistaEnBlanco() {
+    var t = $vista.textContent.replace(/\s+/g, '');
+    return !t || t === 'Cargando…';
+  }
+  var relojBlanco = null;
+  /** Después de un error: si la pantalla se quedó sin nada, se pone la de falla. */
+  function revisarEnBlanco() {
+    clearTimeout(relojBlanco);
+    relojBlanco = setTimeout(function () { if (estado.usuario && vistaEnBlanco()) pantallaFalla({ otra: function () { if (estado.listo) mostrar(history.state); else iniciar(); }, inicio: estado.listo }); }, 1500);
+  }
 
   function guardarSesion() {
     escribir('jea_sesion', estado.token ? { token: estado.token, caduca: estado.caduca, usuario: estado.usuario } : null);
@@ -1176,8 +1238,8 @@
     pintarFacil(st);
     marcarBarra(st);
     ponerColor(st);
-    dibujar(st);
-    ponerIcono(st);
+    try { dibujar(st); ponerIcono(st); }
+    catch (e) { anotarError(e); pantallaFalla(); return; } // v20: no se recuerda la sección que falla
     recordarSeccion(st);
   }
 
@@ -1341,8 +1403,87 @@
   function ponerColor(st) {
     var c = colorDe(st);
     Object.keys(COLOR_BARRA).forEach(function (k) { document.body.classList.toggle(k, k === c); });
+    pintarCinta(c);
+  }
+  /** v20: la barra de arriba es clara (el color fuerte queda solo detrás del logo): la franja del teléfono va igual. */
+  var COLOR_CINTA = { 'c-ven': '#ecf1fd', 'c-pro': '#e7f6f8', 'c-cli': '#f5effc', 'c-fac': '#ecf0f7' };
+  function pintarCinta(c) {
     var m = document.querySelector('meta[name="theme-color"]');
-    if (m) m.setAttribute('content', COLOR_BARRA[c]);
+    if (!m) return;
+    c = c || Object.keys(COLOR_BARRA).filter(function (k) { return document.body.classList.contains(k); })[0] || 'c-ven';
+    m.setAttribute('content', document.documentElement.classList.contains('noche') ? '#141b2b' : COLOR_CINTA[c]);
+  }
+
+  // ---------- v20: modo noche (solo computadora) ----------
+  //
+  // Automático de las 6 de la tarde a las 7 de la mañana. El botón de arriba lo cambia hasta el siguiente cambio
+  // automático; en Ajustes se puede dejar siempre claro o siempre oscuro. En el teléfono no se usa.
+
+  var NOCHE_DE = 18, NOCHE_A = 7;
+  function horaDeNoche(d) { var h = d.getHours(); return h >= NOCHE_DE || h < NOCHE_A; }
+  function siguienteCambio(d) {
+    var x = new Date(d.getTime()), h = d.getHours();
+    x.setMinutes(0, 0, 0);
+    if (h < NOCHE_A) x.setHours(NOCHE_A);
+    else if (h < NOCHE_DE) x.setHours(NOCHE_DE);
+    else { x.setDate(x.getDate() + 1); x.setHours(NOCHE_A); }
+    return x.getTime();
+  }
+  function modoNoche() { var m = leer('jea_noche'); return m === 'CLARO' || m === 'OSCURO' ? m : 'AUTO'; }
+  function hayNoche() {
+    if (!esEscritorio()) return false;
+    var m = modoNoche(), rato = leer('jea_noche_rato');
+    if (m !== 'AUTO') return m === 'OSCURO';
+    if (rato && rato.hasta > Date.now()) return !!rato.noche;
+    return horaDeNoche(new Date());
+  }
+  function ponerNoche() {
+    var si = hayNoche(), b = document.getElementById('noche');
+    document.documentElement.classList.toggle('noche', si);
+    if (b) {
+      b.classList.toggle('es-noche', si);
+      b.setAttribute('aria-pressed', si);
+      b.title = si ? 'Pasar a claro' : 'Pasar a oscuro';
+      b.setAttribute('aria-label', 'Modo noche');
+    }
+    pintarCinta();
+  }
+  function elegirNoche(modo) {
+    escribir('jea_noche', modo === 'AUTO' ? null : modo);
+    escribir('jea_noche_rato', null);
+    ponerNoche();
+  }
+  function cambiarNoche() {
+    var quiero = !hayNoche();
+    if (modoNoche() === 'AUTO') escribir('jea_noche_rato', { noche: quiero, hasta: siguienteCambio(new Date()) });
+    else escribir('jea_noche', quiero ? 'OSCURO' : 'CLARO');
+    ponerNoche();
+  }
+
+  // ---------- v20: tarjetas de vidrio ----------
+  //
+  // Translúcidas sobre un fondo con manchas suaves de color. No desenfocan cada tarjeta (eso sí alenta): solo la
+  // barra de abajo, por donde pasa el contenido. En un teléfono sencillo se quedan sólidas; en Ajustes se cambia.
+
+  function equipoSencillo() {
+    var n = window.navigator;
+    return /Android/.test(n.userAgent || '') && ((n.deviceMemory > 0 && n.deviceMemory <= 2) || (n.hardwareConcurrency > 0 && n.hardwareConcurrency <= 4));
+  }
+  function hayVidrio() {
+    var v = leer('jea_vidrio');
+    if (v === 'SI' || v === 'NO') return v === 'SI';
+    try { if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches && !esEscritorio()) return false; } catch (e) { /* sin esa consulta */ }
+    return !equipoSencillo();
+  }
+  function ponerVidrio() { document.body.classList.toggle('vidrio', hayVidrio()); }
+  function prepararAspecto() {
+    ponerVidrio();
+    ponerNoche();
+    var b = document.getElementById('noche');
+    if (b) b.onclick = cambiarNoche;
+    setInterval(ponerNoche, 60000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) ponerNoche(); });
+    try { window.matchMedia(ANCHO_ESCRITORIO).addEventListener('change', ponerNoche); } catch (e) { /* navegador viejo: se revisa cada minuto */ }
   }
   /** El ícono de la sección junto a su título. */
   function ponerIcono(st) {
@@ -2310,8 +2451,7 @@
       enviarPendientes();
     }).catch(function (e) {
       if (!estado.token) return;
-      $vista.innerHTML = '<div class="panel"><p>' + esc(errorTexto(e)) + '</p><button class="btn" type="button" id="reintentar">Intentar de nuevo</button></div>';
-      document.getElementById('reintentar').onclick = iniciar;
+      pantallaFalla({ titulo: 'No se pudo abrir', texto: errorTexto(e), otra: iniciar, inicio: false });
     });
   }
 
@@ -2863,7 +3003,7 @@
     var conResurtir = !!estado.usuario && rolEf() !== 'VENDEDOR';
     var tabla = esEscritorio(), lote = ''; // v16: el renglón abierto
     $vista.innerHTML =
-      cabeceraProductos('lotes') + '<div id="exEstado" class="sub estado-datos" role="status"></div><div id="exPend"></div><div class="panel">' +
+      cabeceraProductos('lotes') + '<div id="exEstado" class="sub estado-datos linea-fija" role="status"></div><div id="exPend"></div><div class="panel">' +
       buscador('exBus', 'exEsc', st.q) +
       '<label for="exUb">Ubicación</label><select id="exUb">' + opcionesUbicaciones(st.ub || '').replace('>Elige<', '>Todas<') + '</select>' +
       '<div id="exTramos" class="tramos" role="group" aria-label="Filtrar por caducidad"></div></div>' +
@@ -3136,7 +3276,7 @@
       if (!editar) lista = lista.filter(function (p) { return p.activo === 'SI'; });
       if (conResurtir) pintarSeccionResurtir();
       var est = document.getElementById('exEstado');
-      if (est) est.textContent = estado.ex ? (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal ? 'Existencias de ' + haceCuanto(estado.ex.t) : '') : 'Cargando existencias…';
+      if (est) decirEstado(est, estado.ex ? (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal ? 'Existencias de ' + haceCuanto(estado.ex.t) : '') : 'Cargando existencias…', !estado.sinSenal);
       var res = resumenPorProducto();
       if (tabla) return pintarTabla(lista, res);
       // v11: sin buscar, un catálogo grande se ve agrupado por categoría (grupos cerrados). Buscar y escanear buscan en todos.
@@ -3792,7 +3932,7 @@
         c.piezas += n; c.prods[e.producto_id] = 1;
       });
       var est = document.getElementById('exEstado');
-      if (est) est.textContent = estado.ex && (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal) ? 'Existencias de ' + haceCuanto(estado.ex.t) : '';
+      if (est) decirEstado(est, estado.ex && (Date.now() - estado.ex.t > 2 * 60000 || estado.sinSenal) ? 'Existencias de ' + haceCuanto(estado.ex.t) : '', !estado.sinSenal);
       var lista = estado.ubicaciones.filter(function (u) { return u.activo === 'SI' || editarUb; });
       document.getElementById('almLista').innerHTML = lista.length ? lista.map(function (u) {
         var c = cuenta[u.id];
@@ -5226,17 +5366,17 @@
       if (g && g.data) {
         datos = g.data; pintar();
         var mas = totalRevisar(g.data) - g.data.total; // lo que trae costos no se guarda en el teléfono: se dice cuántos faltan
-        if (est) est.textContent = 'Lista de ' + haceCuanto(g.fecha) + (mas > 0 ? ' · faltan ' + mas + ' por cargar' : '') + ' · actualizando…';
+        decirEstado(est, 'Lista de ' + haceCuanto(g.fecha) + (mas > 0 ? ' · faltan ' + mas + ' por cargar' : '') + ' · actualizando…');
       }
       return llamar('porRevisar').then(function (r) {
         if (!vigente(gen)) return;
         datos = r;
         pintar();
         var e2 = document.getElementById('rvEstado');
-        if (e2) e2.textContent = estado.sinSenal && g ? 'Sin señal: lista de ' + haceCuanto(g.fecha) + '.' : '';
+        decirEstado(e2, estado.sinSenal && g ? 'Sin señal: lista de ' + haceCuanto(g.fecha) + '.' : '', false);
       }).catch(function (e) {
         if (!vigente(gen)) return;
-        if (datos) { var e3 = document.getElementById('rvEstado'); if (e3) e3.textContent = 'No se pudo actualizar: ' + errorTexto(e); return; }
+        if (datos) { decirEstado(document.getElementById('rvEstado'), 'No se pudo actualizar: ' + errorTexto(e), false); return; }
         document.getElementById('rvCuerpo').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p><button type="button" class="btn sec" id="rvOtraVez">Intentar otra vez</button>';
         document.getElementById('rvOtraVez').onclick = cargar;
       });
@@ -5777,6 +5917,8 @@
       pest('equipo', '<div class="panel" id="ajReportar"><h3>¿Algo está mal?</h3><p class="sub">Cuéntalo aquí y le llega a Soporte.</p><button class="btn" type="button" id="ajReporte">Reportar un problema</button></div>' +
       (puedeP('ventas', 'EDITAR') && !esFacil() ? '<div class="panel" id="ajVender"><h3>Cómo vender</h3><div class="seg" role="group" aria-label="Cómo vender">' + [['junto', 'Todo junto'], ['pasos', 'Por pasos']].map(function (x) { var si = (x[0] === 'pasos') === porPasos(); return '<button type="button" class="chip' + (si ? ' activo' : '') + '" data-modo="' + x[0] + '" aria-pressed="' + si + '">' + x[1] + '</button>'; }).join('') + '</div><p class="sub">Es lo mismo que el botón de arriba al hacer una nota. Solo cambia en este equipo.</p></div>' : '') +
       (!esEscritorio() && !esFacil() ? '<div class="panel"><h3>Deslizar entre secciones</h3><label class="casilla interruptor" for="ajDeslizar"><input type="checkbox" id="ajDeslizar" role="switch"' + (deslizaPrendido() ? ' checked' : '') + '> Cambiar de sección deslizando de lado</label><p class="sub">Pasa a los botones de abajo que están junto. Al hacer una nota por pasos no se mueve.</p></div>' : '') +
+      (esEscritorio() ? '<div class="panel" id="ajNoche"><h3>Modo noche</h3><div class="seg" role="group" aria-label="Modo noche">' + [['AUTO', 'Automático'], ['CLARO', 'Siempre claro'], ['OSCURO', 'Siempre oscuro']].map(function (x) { var si = modoNoche() === x[0]; return '<button type="button" class="chip' + (si ? ' activo' : '') + '" data-noche="' + x[0] + '" aria-pressed="' + si + '">' + x[1] + '</button>'; }).join('') + '</div><p class="sub">Automático se oscurece de las 6 p. m. a las 7 a. m. El botón de la luna, arriba, lo cambia por un rato. Solo cambia en este equipo.</p></div>' : '') +
+      '<div class="panel" id="ajVidrioPanel"><h3>Tarjetas de vidrio</h3><label class="casilla interruptor" for="ajVidrio"><input type="checkbox" id="ajVidrio" role="switch"' + (hayVidrio() ? ' checked' : '') + '> Tarjetas translúcidas</label><p class="sub">Apágalo si la app se siente lenta en este equipo.</p></div>' +
       '<div class="panel" id="ajVerPanel">' + htmlVersion('') + '</div>' +
       (admin ? '' : avisoPriv) +
       (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3>' + info('Prueba la app como la ve otro perfil. <b>Lo que guardes queda a tu nombre</b>, con la marca del perfil.', 'Son los mismos permisos y las mismas pantallas. Arriba verás una franja para volver a Admin.') +
@@ -5802,6 +5944,8 @@
       document.getElementById('ajReporte').onclick = ventanaReportar;
       cadaUno($vista, '#ajVender [data-modo]', function (b) { b.onclick = function () { escribir(claveVerVender(), b.dataset.modo); cadaUno($vista, '#ajVender [data-modo]', function (x) { x.classList.toggle('activo', x === b); x.setAttribute('aria-pressed', x === b); }); avisar(b.dataset.modo === 'pasos' ? 'Las notas se hacen por pasos.' : 'Las notas se ven todo junto.'); }; });
       if (document.getElementById('ajDeslizar')) document.getElementById('ajDeslizar').onchange = function () { escribir('jea_deslizar', this.checked ? null : 'NO'); avisar(this.checked ? 'Ya puedes deslizar entre secciones.' : 'Deslizar quedó apagado.'); };
+      document.getElementById('ajVidrio').onchange = function () { escribir('jea_vidrio', this.checked ? 'SI' : 'NO'); ponerVidrio(); avisar(this.checked ? 'Tarjetas de vidrio.' : 'Tarjetas sólidas.'); };
+      cadaUno($vista, '#ajNoche [data-noche]', function (b) { b.onclick = function () { elegirNoche(b.dataset.noche); cadaUno($vista, '#ajNoche [data-noche]', function (x) { x.classList.toggle('activo', x === b); x.setAttribute('aria-pressed', x === b); }); }; });
     }
     // v7: ya guardados, los datos se ven en gris en un recuadro con "Editar datos" (para no cambiarlos por error).
     function pintarAvisoDatos(editando) {
@@ -7713,7 +7857,7 @@
     function decir() {
       if (!vigente(gen) || !est) return;
       var sinDatos = [faltan.v && !estado.dv ? 'clientes' : '', faltan.e && !estado.ex ? 'existencias' : ''].filter(Boolean);
-      est.textContent = sinDatos.length ? 'Cargando ' + sinDatos.join(' y ') + '…' : (faltan.v || faltan.e ? 'Actualizando…' : (estado.sinSenal ? 'Sin señal: datos guardados en el teléfono.' : ''));
+      decirEstado(est, sinDatos.length ? 'Cargando ' + sinDatos.join(' y ') + '…' : (faltan.v || faltan.e ? 'Actualizando…' : (estado.sinSenal ? 'Sin señal: datos guardados en el teléfono.' : '')));
     }
     /** Vender depende también de la camioneta, los métodos de pago y los permisos: si eso cambió, se dibuja otra vez sin perder lo escrito. */
     function formaDeVender() { var d = dv(); return JSON.stringify([d.camioneta_propia || '', d.formas_pago || [], !!estado.dv]); }
@@ -7733,7 +7877,7 @@
       cargarExistencias(false).then(function () { faltan.e = false; llego(); }, function () { faltan.e = false; decir(); })]).then(function () {
       if (!vigente(gen)) return;
       if (fallo && !estado.dv) {
-        if (sub === 'vender' && est) { est.innerHTML = '<span class="error-txt">' + esc(errorTexto(fallo)) + '</span> <button type="button" class="btn-chico" id="veOtraVez">Intentar otra vez</button>'; }
+        if (sub === 'vender' && est) { est.classList.remove('flota'); est.innerHTML = '<span class="error-txt">' + esc(errorTexto(fallo)) + '</span> <button type="button" class="btn-chico" id="veOtraVez">Intentar otra vez</button>'; }
         else if (!hecho) caja.innerHTML = '<p class="error-txt">' + esc(errorTexto(fallo)) + '</p><button type="button" class="btn sec" id="veOtraVez">Intentar otra vez</button>';
         var b = document.getElementById('veOtraVez');
         if (b) b.onclick = function () { mostrar(history.state); };
@@ -7883,7 +8027,7 @@
       if (cl) {
         var fresca = lineaFrescura(cl);
         box.innerHTML = '<div class="cliente-elegido cliente-venta"><div class="mov-cab"><strong>' + esc(cl.nombre) + (cl.estado === 'PROVISIONAL' ? ' <span class="etq pronto">Provisional</span>' : '') + '</strong>' + (puedeP('clientes', 'EDITAR') ? lapiz('vEditarCli', 'Editar datos del cliente') : '') + '</div>' +
-          (cl.saldo !== undefined ? '<div id="vSaldoCli">' + lineaSaldo(cl) + '</div>' + (fresca ? '<div class="sub mini">' + fresca + '</div>' : '') : '<div class="sub">' + esc(textoCredito(cl)) + '</div>') +
+          (cl.saldo !== undefined ? '<div id="vSaldoCli">' + lineaSaldo(cl) + '</div>' + (fresca ? '<div class="sub mini estado-datos' + (estado.sinSenal ? '' : ' flota') + '">' + fresca + '</div>' : '') : '<div class="sub">' + esc(textoCredito(cl)) + '</div>') +
           '<div class="sub">' + [Number(cl.dias) > 0 && cl.estado !== 'PROVISIONAL' ? esc(cl.dias) + ' días de crédito' : '', cl.descuento ? 'descuento guardado ' + esc(cl.descuento) + ' %' : '', cl.telefono ? 'tel. ' + esc(cl.telefono) : 'sin teléfono'].filter(Boolean).join(' · ') + '</div>' +
           (textoRecordado(c) ? '<div class="nota-caja" id="vRecordado">' + esc(textoRecordado(c)) + ' Cámbialo si hoy es distinto.</div>' : '') +
           '<div class="cv-otro"><button type="button" class="btn-chico" id="vCambiarCli">Cambiar cliente</button></div></div>';
@@ -8259,6 +8403,24 @@
   var ventasHechas = new WeakMap();
 
   /**
+   * v20: el mismo carrito se manda siempre con el mismo número de envío mientras no cambie: si un intento sí llegó al
+   * servidor aunque pareciera fallar, al intentar otra vez no se duplica.
+   */
+  function envioDe(c, firma) {
+    if (!c.envio || c.envio.firma !== firma) { c.envio = { id: nuevoClienteId(), firma: firma }; guardarCarrito(); }
+    return c.envio.id;
+  }
+  /** El servidor falló sin decir si alcanzó a guardar (no es un dato que corregir). */
+  function sinConfirmar(e) { return !!(e && e.servidor && /^Ocurrió un error/.test(e.message || '')); }
+  /** Ventana clara con "Intentar otra vez" (el mismo envío: no se duplica). */
+  function noConfirmada(titulo, que, otra) {
+    ventana({ titulo: titulo, html: '<div class="falla-caja" role="alert"><p>El servidor falló y no sabemos si alcanzó a guardar ' + esc(que) + '.</p><p><b>Intenta otra vez: si ya había quedado, no se repite.</b></p><p class="sub">El aviso le llega solo a Soporte.</p></div>' +
+      '<div class="fila botones"><button type="button" class="btn sec" id="ncNo">Regresar</button><button type="button" class="btn" id="ncSi">Intentar otra vez</button></div>' });
+    document.getElementById('ncNo').onclick = function () { cerrarVentana(); };
+    document.getElementById('ncSi').onclick = function () { this.disabled = true; cerrarVentana(false, otra); };
+  }
+
+  /**
    * Guarda la venta (o el pedido) del carrito c. La usan Vender y la vista sencilla.
    * op: { boton, gen, repintar, alTerminar, sinResumen, facil, alOtra }.
    */
@@ -8276,7 +8438,10 @@
       if (!c.fecha_entrega) return avisar('Pon la fecha de entrega.', true);
       enviando(boton, true);
       ventasHechas.set(c, true);
-      return llamar('registrarPedido', { lineas: JSON.stringify(lineas.map(function (l) { delete l.lote_id; delete l.trae; return l; })), cliente_id: cl.id, ubicacion_id: c.ubicacion_id, clase: c.clase, fecha_entrega: c.fecha_entrega, nota: c.nota || '' }).then(function (r) {
+      var pedido = { lineas: JSON.stringify(lineas.map(function (l) { delete l.lote_id; delete l.trae; return l; })), cliente_id: cl.id, ubicacion_id: c.ubicacion_id, clase: c.clase, fecha_entrega: c.fecha_entrega, nota: c.nota || '' };
+      pedido.envio_id = envioDe(c, JSON.stringify(pedido));
+      return llamar('registrarPedido', pedido).then(function (r) {
+        try {
         enviando(boton, false);
         ventasHechas.set(c, 'pedido ' + r.folio);
         quitarBorrador(c.bor);
@@ -8284,7 +8449,17 @@
         avisar('Pedido ' + r.folio + ' guardado.' + (r.faltan && r.faltan.length ? ' Faltan productos: quedaron en Por comprar.' : ''));
         cargarDatosVentas().catch(function () {});
         if (vigente(gen)) { if (rolEf() === 'VENDEDOR' && !esEscritorio()) return alSoltar(function () { ir('mis'); recordar({ sec: 'pedidos' }); mostrar(history.state); }); history.replaceState({ p: 'ventas', n: nivel(), sub: 'pedidos' }, ''); mostrar({ p: 'ventas', n: nivel(), sub: 'pedidos' }); }
-      }).catch(function (e) { ventasHechas.delete(c); enviando(boton, false); avisarError(e); });
+        } catch (e) { // el pedido ya está en el servidor: nunca se vuelve a guardar
+          anotarError(e); ventasHechas.set(c, 'pedido ' + r.folio); quitarBorrador(c.bor);
+          if (estado.carrito === c) { estado.carrito = carritoNuevo(puedeP('ventas', 'EDITAR') ? 'venta' : 'pedido'); guardarCarrito(); }
+          cerrarVentanaUI();
+          pantallaFalla({ titulo: 'Algo falló después de guardar', guardado: 'Tu pedido ' + r.folio + ' SÍ quedó guardado. No lo vuelvas a hacer.', boton: 'Ver los pedidos', otra: function () { ir({ p: 'ventas', sub: 'pedidos' }); } });
+        }
+      }, function (e) {
+        ventasHechas.delete(c); enviando(boton, false);
+        if (sinConfirmar(e)) return noConfirmada('No se pudo confirmar el pedido', 'tu pedido', function () { guardarVentaDe(c, op); });
+        avisarError(e);
+      });
     }
     var delPedido = conPedido(c) ? Math.min(rev.total, Number(c.pedido_pagado) || 0) : 0;
     var paga = c.forma === 'CONTADO' ? redondo(rev.total - delPedido) : Number(c.pagado) || 0;
@@ -8320,6 +8495,8 @@
     function registrar() {
       if (yaGuardada()) return;
       ventasHechas.set(c, true);
+      var mandada = false; // en cuanto se manda o queda en el teléfono, ya no se puede "soltar" para guardar otra vez
+      try {
       var folio = siguienteFolio(c.ubicacion_id);
       var datos = { lineas: JSON.stringify(lineas), ubicacion_id: c.ubicacion_id, cliente_id: cl ? cl.id : '', clase: c.clase, forma: c.forma,
         forma_pago: paga > 0 ? c.forma_pago : '', pagado: c.forma === 'CREDITO' ? paga : '',
@@ -8341,14 +8518,20 @@
         total: rev.total, forma: c.forma, forma_pago: datos.forma_pago, pagado: redondo(paga + delPedido), vence: c.forma === 'CREDITO' && cl ? hoyMas(Number(cl.dias) || 0) : '', clase: c.clase
       };
       var texto = 'Venta ' + (folio || '') + ' por ' + dinero(rev.total), extra = { total: rev.total, pagado: redondo(paga + delPedido) };
+      datos.envio_id = envioDe(c, JSON.stringify([datos.lineas, datos.ubicacion_id, datos.cliente_id, datos.clase, datos.forma, datos.forma_pago, datos.pagado, datos.pedido_id, datos.pendientes || '', datos.nota]));
       // v13: con señal, la nota sale al instante y se manda por detrás. A crédito, solo si el saldo del cliente se acaba de actualizar.
       if (folio && !estado.sinSenal && (c.forma === 'CONTADO' || saldoFresco(cl)) && enviarDetras('registrarVenta', datos, texto, extra)) {
+        mandada = true;
+        try {
         recienHechas.unshift({ envio: datos.envio_id, id: '', folio: folio, fecha: nota.fecha, fecha_tel: datos.fecha_tel, cliente_id: datos.cliente_id, cliente: nota.cliente, rfc: nota.rfc, vendedor: nota.vendedor, clase: c.clase, forma: c.forma, forma_pago: datos.forma_pago,
           total: rev.total, neto: rev.total, pagado: nota.pagado, vence: nota.vence, estado: 'ACTIVA', enviando: true, resumen: nota.renglones });
         return listo('enviando', datos.envio_id);
+        } catch (e) { return quedoGuardada(e, 'Tu venta quedó guardada en este teléfono y se envía sola. No la vuelvas a hacer.'); }
       }
       enviando(boton, true);
+      mandada = true;
       guardarOEncolar('registrarVenta', datos, texto, 'envio_id', extra).then(function (x) {
+        try {
         enviando(boton, false);
         if (x.r) {
           anotarFolio(x.r.folio);
@@ -8359,14 +8542,39 @@
           cargarExistencias(true).catch(function () {}); cargarDatosVentas().catch(function () {});
         } else avisar('Sin señal: la nota se guardó en el teléfono y se envía sola al volver la señal.');
         listo(x.pendiente ? 'pendiente' : '', datos.envio_id);
-      }).catch(function (e) {
+        } catch (e) { quedoGuardada(e, x.pendiente ? 'Tu venta quedó guardada en este teléfono y se envía sola. No la vuelvas a hacer.' : 'Tu venta SÍ quedó guardada: nota ' + nota.folio + '. No la vuelvas a hacer.'); }
+      }, function (e) {
         ventasHechas.delete(c);
         enviando(boton, false);
         // El folio reservado no se usó: el siguiente vuelve a tomarlo.
         if (folio) { var m = /-(\d+)$/.exec(folio); if (m) escribir('jea_folio:' + folio.replace(/-\d+$/, ''), Number(m[1]) - 1); }
         if (e && e.codigo === 'MINIMO') { c.aut = null; guardarCarrito(); if (op.repintar) op.repintar(); }
+        if (sinConfirmar(e)) return noConfirmada('No se pudo confirmar la venta', 'tu venta', registrar);
         avisarError(e);
       });
+      } catch (e) { // falló antes de mandarse: la venta NO se guardó y sigue en pantalla
+        anotarError(e);
+        if (!mandada) {
+          ventasHechas.delete(c); enviando(boton, false);
+          avisar('La venta no se guardó: algo falló. Tus productos siguen aquí; intenta otra vez.', true);
+        } else quedoGuardada(e, 'Tu venta quedó guardada. No la vuelvas a hacer.');
+      }
+
+      /** La venta ya quedó y algo falló al enseñarla: se dice así y no se puede guardar otra vez. */
+      function quedoGuardada(e, dicho) {
+        anotarError(e);
+        ventasHechas.set(c, 'nota ' + nota.folio);
+        quitarBorrador(c.bor);
+        estado.comprobante = null;
+        if (estado.carrito === c) {
+          var resto = c.segunda || [];
+          estado.carrito = c.mostrador ? carritoMostrador() : carritoNuevo('venta');
+          if (resto.length) Object.assign(estado.carrito, { ubicacion_id: c.ubicacion_id, cliente_id: cl ? cl.id : '', clase: 'NF', forma: 'CONTADO', lineas: resto, viene_de: nota.folio });
+          guardarCarrito();
+        }
+        cerrarVentanaUI();
+        pantallaFalla({ titulo: 'Algo falló después de guardar', guardado: dicho, boton: 'Ver las notas', otra: function () { ir({ p: 'ventas', sub: 'notas' }); } });
+      }
 
       function listo(modo, envio) {
         ventasHechas.set(c, 'nota ' + nota.folio);
@@ -8521,15 +8729,15 @@
     pintarPendientes(document.getElementById('vePend'));
     if (!estado.dv) usarGuardado();
     var hecho = !!estado.dv;
-    if (hecho) { dibujar(caja, gen); est.textContent = 'Actualizando…'; }
+    if (hecho) { dibujar(caja, gen); decirEstado(est, 'Actualizando…'); }
     cargarDatosVentas().then(function () {
       if (!vigente(gen)) return;
-      est.textContent = estado.sinSenal ? 'Sin señal: datos guardados en el teléfono.' : '';
+      decirEstado(est, estado.sinSenal ? 'Sin señal: datos guardados en el teléfono.' : '');
       if (!hecho) dibujar(caja, gen); else if (!ventanaActual && estado.repintar) estado.repintar();
       adelantarCuentas();
     }, function (e) {
       if (!vigente(gen)) return;
-      est.textContent = '';
+      decirEstado(est, '');
       if (hecho) return avisarError(e);
       caja.innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p><button type="button" class="btn sec" id="veOtraVez">Intentar otra vez</button>';
       document.getElementById('veOtraVez').onclick = function () { mostrar(history.state); };
@@ -8899,7 +9107,7 @@
     var pend = null, elegidas = [], manual = false;
     var cuerpo = ventana({
       color: 'c-ven', titulo: rolEf() === 'VENDEDOR' ? 'Cobrar a ' + c.nombre : 'Registrar pago de ' + c.nombre,
-      html: '<form id="fCob"><p class="sub">Debe ' + esc(dinero(s.saldo)) + (s.vencido > 0 ? ' · vencido ' + esc(dinero(s.vencido)) : '') + '</p><div class="sub mini" id="cbFresco">' + lineaFrescura(c) + '</div>' +
+      html: '<form id="fCob"><p class="sub">Debe ' + esc(dinero(s.saldo)) + (s.vencido > 0 ? ' · vencido ' + esc(dinero(s.vencido)) : '') + '</p><div class="sub mini estado-datos' + (estado.sinSenal ? '' : ' flota') + '" id="cbFresco">' + lineaFrescura(c) + '</div>' +
         '<label>¿Qué notas paga?</label><div id="cbNotas"><p class="sub">' + (puedeP('cuentas', 'VER') ? 'Cargando notas…' : 'El pago va a la nota más vieja.') + '</p></div>' +
         '<label for="cbImp">Importe</label><div class="con-boton"><input id="cbImp" name="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required value="" placeholder="Cuánto paga"><button type="button" class="btn-chico" id="cbTodo"' + (s.saldo > 0 ? '' : ' disabled') + '>Todo</button></div>' +
         '<div id="cbReparto" class="cob-reparto sub"></div>' +
@@ -8982,7 +9190,7 @@
         if (caja) caja.innerHTML = '<p class="sub">Sin señal: no se pueden ver las notas. El pago va a la nota más vieja.</p>';
       }).then(function () {
         listoCobrar();
-        var fr = cuerpo.isConnected && document.getElementById('cbFresco'); if (fr) fr.textContent = estado.sinSenal ? lineaFrescura(c) : '';
+        var fr = cuerpo.isConnected && document.getElementById('cbFresco'); if (fr) decirEstado(fr, estado.sinSenal ? lineaFrescura(c) : '', false);
       });
     }
 
@@ -9009,7 +9217,12 @@
     if (op.elegidas.length) datos.ventas = op.elegidas.join(',');
     if (forma === 'TRANSFERENCIA' && comp.rastreo) datos.rastreo = comp.rastreo;
     var repartoLocal = op.pend ? repartirPagoLocal(monto, op.pend, op.elegidas) : null;
+    // v20: si el servidor falla y se intenta otra vez, va con el mismo número: el pago no se registra dos veces.
+    var firma = JSON.stringify(datos);
+    if (!op.boton._envio || op.boton._envio.firma !== firma) op.boton._envio = { id: nuevoClienteId(), firma: firma };
+    datos.envio_id = op.boton._envio.id;
     guardarOEncolar('registrarAbono', datos, 'Abono de ' + dinero(monto), 'envio_id').then(function (x) {
+      try {
       if (x.r) {
         c.saldo = x.r.saldo; c.vencido = x.r.vencido; guardarSaldo(c);
         if (puedeP('cuentas', 'VER')) llamar('estadoCuenta', { cliente_id: c.id }).catch(function () {}); // deja al día la copia de su ficha
@@ -9020,7 +9233,15 @@
       // v13: el aviso dice a qué notas se fue el pago.
       avisar((x.pendiente ? 'Sin señal: el pago se guardó en el teléfono y se envía solo.' : 'Pago registrado.') + (partes.length ? ' ' + textoReparto(partes).join('; ') + '.' : ''));
       op.alTerminar({ cliente: c.nombre, fecha: fechaLocal(Date.now()), folio: x.r ? x.r.recibo || '' : '', monto: monto, forma: forma, partes: partes, saldo: x.r ? x.r.saldo : saldoCliente(c).saldo });
-    }).catch(function (e) { enviando(op.boton, false); avisarError(e); });
+      } catch (e) { // el pago ya quedó: nunca se pide hacerlo otra vez
+        anotarError(e); cerrarVentanaUI();
+        pantallaFalla({ titulo: 'Algo falló después de guardar', guardado: x.pendiente ? 'El pago quedó guardado en este teléfono y se envía solo. No lo vuelvas a registrar.' : 'El pago SÍ quedó registrado. No lo vuelvas a hacer.', boton: 'Volver', otra: function () { mostrar(history.state); } });
+      }
+    }, function (e) {
+      enviando(op.boton, false);
+      if (sinConfirmar(e)) return avisar('No se pudo confirmar el pago. Intenta otra vez: si ya había quedado, no se repite.', true);
+      avisarError(e);
+    });
   }
 
   function textoRecibo(x) {
@@ -9152,16 +9373,16 @@
       // v11: las notas guardadas en el teléfono se ven al instante ("de hace X min") y se actualizan por detrás.
       var g = leer(claveCache('listarVentas', { desde: d, hasta: h }));
       var est = document.getElementById('ntEstado');
-      if (g && g.data) { datos = g.data; pintar(); if (est) est.textContent = 'Notas de ' + haceCuanto(g.fecha) + ' · actualizando…'; }
+      if (g && g.data) { datos = g.data; pintar(); decirEstado(est, 'Notas de ' + haceCuanto(g.fecha) + ' · actualizando…'); }
       return llamar('listarVentas', { desde: d, hasta: h }).then(function (r) {
         if (!vigente(gen)) return;
         datos = r; pintar();
         var e2 = document.getElementById('ntEstado');
-        if (e2) e2.textContent = estado.sinSenal && g ? 'Sin señal: notas de ' + haceCuanto(g.fecha) + '.' : '';
+        decirEstado(e2, estado.sinSenal && g ? 'Sin señal: notas de ' + haceCuanto(g.fecha) + '.' : '');
       }).catch(function (e) {
         if (!vigente(gen)) return;
         // Sin señal y sin lista guardada: al menos se ven las notas que esperan enviarse.
-        if (datos) { var e3 = document.getElementById('ntEstado'); if (e3) e3.textContent = 'No se pudo actualizar: ' + errorTexto(e); return; }
+        if (datos) { decirEstado(document.getElementById('ntEstado'), 'No se pudo actualizar: ' + errorTexto(e), false); return; }
         if (e && e.local && enCola('registrarVenta').length) {
           datos = { ventas: [], total: 0 };
           pintar();
@@ -10557,7 +10778,7 @@
       var cl = clientePorId(c.cliente_id), k = cl ? creditoDe(cl) : null, s = cl ? saldoCliente(cl) : null;
       document.getElementById('fCaja').innerHTML = '<div class="cliente-elegido"><strong>' + esc(cl ? cl.nombre : 'Venta de mostrador') + '</strong>' +
         (cl && cl.saldo !== undefined ? '<div class="f-dato">' + (s.saldo < -0.005 ? 'A favor: <b>' + esc(dinero(-s.saldo)) + '</b>' : 'Debe: <b>' + esc(dinero(s.saldo)) + '</b>') + '</div>' + (s.vencido > 0.005 ? '<div class="f-dato error-txt">Vencido: <b>' + esc(dinero(s.vencido)) + '</b></div>' : '') +
-          '<div class="f-dato">' + (k.solo ? esc(k.solo.charAt(0).toUpperCase() + k.solo.slice(1)) : (k.sin ? 'Crédito sin límite' : 'Le queda de crédito: <b>' + esc(dinero(Math.max(0, k.disponible))) + '</b>')) + '</div>' + (lineaFrescura(cl) ? '<div class="sub">' + lineaFrescura(cl) + '</div>' : '') : '') + '</div>' +
+          '<div class="f-dato">' + (k.solo ? esc(k.solo.charAt(0).toUpperCase() + k.solo.slice(1)) : (k.sin ? 'Crédito sin límite' : 'Le queda de crédito: <b>' + esc(dinero(Math.max(0, k.disponible))) + '</b>')) + '</div>' + (lineaFrescura(cl) ? '<div class="sub estado-datos' + (estado.sinSenal ? '' : ' flota') + '">' + lineaFrescura(cl) + '</div>' : '') : '') + '</div>' +
         '<h2>¿Quiere factura?</h2><div class="f-dos" id="fSiNo">' + botonG({ id: 'F', texto: 'Sí', clase: c.clase === 'F' ? 'verde' : '', ayuda: (c.rec || {}).clase && c.clase === 'F' ? 'Como la última vez' : '' }) + botonG({ id: 'NF', texto: 'No', clase: c.clase === 'NF' ? 'verde' : '', ayuda: (c.rec || {}).clase && c.clase === 'NF' ? 'Como la última vez' : '' }) + '</div>' +
         (cl && !cl.rfc ? '<p class="sub">No tiene RFC guardado: con factura iría a público en general.' + (puedeP('clientes', 'EDITAR') ? ' <button type="button" class="enlace" id="fRfc">Agregar su RFC</button>' : '') + '</p>' : '');
       alTocarG(document.getElementById('fSiNo'), function (id) { c.clase = id; if (c.rec) c.rec.clase = false; guardarCarrito(); pasoVenta('productos'); });
@@ -11059,10 +11280,10 @@
 
   // ---------- v16: tablero de Dirección con tarjetas que se escogen, se mueven, se agrandan y se quitan ----------
 
-  var ACOMODO_ORIGINAL = 'ventas*,cobrar,surtir,mes*,pagar,resurtir,caduca,cierre,facturar,vendedor';
+  var ACOMODO_ORIGINAL = 'ventas*,cobrar,surtir,mes*,pagar,resurtir,caduca,camionetas,cierre,facturar,vendedor';
   var CON_DATOS_APARTE = ['mes', 'surtir', 'caduca', 'cobrar', 'pagar', 'facturar', 'vendedor', 'top', 'ganancia', 'inactivos'];
   var TARJETAS = {
-    ventas: ['Ventas de hoy', 'ventas', 'c-ven'], cobrar: ['Por cobrar', 'cobranza', 'c-cli'], pagar: ['Por pagar', 'proveedores', 'c-pro'], resurtir: ['Por comprar', 'productos', 'c-pro'], caduca: ['Por caducar', 'lotes', 'c-pro'],
+    ventas: ['Ventas', 'ventas', 'c-ven'], camionetas: ['Existencias por camioneta', 'camioneta', 'c-pro'], cobrar: ['Por cobrar', 'cobranza', 'c-cli'], pagar: ['Por pagar', 'proveedores', 'c-pro'], resurtir: ['Por comprar', 'productos', 'c-pro'], caduca: ['Por caducar', 'lotes', 'c-pro'],
     cierre: ['Cierre del día', 'ruta', 'c-ven'], facturar: ['Por facturar', 'facturar', 'c-fac'], vendedor: ['Ventas por vendedor', 'vender', 'c-ven'], top: ['Lo más vendido', 'capsula', 'c-pro'],
     mes: ['Este mes', 'mes', 'c-fac'], surtir: ['Por entregar', 'pedidos', 'c-ven'], ganancia: ['Ganancia del mes', 'caja_dinero', 'c-fac'], inactivos: ['Clientes sin comprar', 'cliente', 'c-cli']
   };
@@ -11175,6 +11396,7 @@
 
   function vistaTablero() {
     var gen = estado.gen, ultimo = null, moviendo = null, esperaba = false, corto = !esEscritorio(); // v18: en el teléfono, solo lo más importante
+    var periodo = /^(semana|mes)$/.test(leer('jea_periodo') || '') ? leer('jea_periodo') : 'dia'; // v20
     function elSuyo() { return leerAcomodo(estado.verComo ? '' : estado.miTablero); } // en "Ver como" se ve el original y no se guarda nada
     function enTexto(l) { return l.map(function (x) { return x.id + (x.g ? '*' : ''); }).join(','); }
     var acomodo = elSuyo(), base = enTexto(acomodo);
@@ -11234,25 +11456,67 @@
     function cifras(l) { return '<div class="cifras">' + l.map(function (x) { return '<div><span>' + x[0] + '</span><b>' + esc(x[1]) + '</b></div>'; }).join('') + '</div>'; }
     function horiz(l) {
       var m = Math.max.apply(null, l.map(function (x) { return x[1]; }).concat([1]));
-      return l.map(function (x) { return '<div class="horiz"><span>' + esc(x[0]) + '</span><b>' + esc(x[2]) + '</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect width="' + (x[1] > 0 ? Math.max(1, x[1] / m * 100) : 0).toFixed(1) + '" height="12"/></svg></div>'; }).join('');
+      // x[3]: color por estado ('g-pronto' ámbar, 'g-mal' rojo).
+      return l.map(function (x) { return '<div class="horiz"><span>' + esc(x[0]) + '</span><b>' + esc(x[2]) + '</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect' + (x[3] ? ' class="' + x[3] + '"' : '') + ' width="' + (x[1] > 0 ? Math.max(1, x[1] / m * 100) : 0).toFixed(1) + '" height="12"/></svg></div>'; }).join('');
+    }
+    /** v20: botones píldora para ver las ventas de hoy, de 7 días o del mes (se recuerda en este equipo). */
+    function pildoras() {
+      return '<div class="pildoras" role="group" aria-label="Periodo">' + [['dia', 'Hoy'], ['semana', 'Semana'], ['mes', 'Mes']].map(function (x) {
+        var si = periodo === x[0];
+        return '<button type="button" class="pildora' + (si ? ' activo' : '') + '" data-periodo="' + x[0] + '" aria-pressed="' + si + '">' + x[1] + '</button>';
+      }).join('') + '</div>';
+    }
+    /** Barras apiladas de piezas por lugar: al día, por caducar (30 días) y caducadas. */
+    function existenciasPorLugar() {
+      if (!estado.ex) return espera;
+      var por = {};
+      estado.ex.filas.forEach(function (e) {
+        var n = e.F + e.NF;
+        if (!(n > 0)) return;
+        var x = por[e.ubicacion_id] || (por[e.ubicacion_id] = { bien: 0, pronto: 0, mal: 0 });
+        if (yaCaduco(e.caducidad)) x.mal += n; else if (e.caducidad && diasParaCaducar(e.caducidad) <= 30) x.pronto += n; else x.bien += n;
+      });
+      var l = estado.ubicaciones.filter(function (u) { return por[u.id] || (u.tipo === 'CAMIONETA' && u.activo === 'SI'); })
+        .sort(function (a, b) { return (a.tipo === 'CAMIONETA' ? 1 : 0) - (b.tipo === 'CAMIONETA' ? 1 : 0); });
+      if (!l.length) return '<p class="sub">Todavía no hay existencias.</p>';
+      var max = Math.max.apply(null, l.map(function (u) { var x = por[u.id]; return x ? x.bien + x.pronto + x.mal : 0; }).concat([1]));
+      return l.map(function (u) {
+        var x = por[u.id] || { bien: 0, pronto: 0, mal: 0 }, total = x.bien + x.pronto + x.mal, desde = 0;
+        var tramos = [['g-bien', x.bien], ['g-pronto', x.pronto], ['g-mal', x.mal]].filter(function (t) { return t[1] > 0; }).map(function (t) {
+          var w = Math.max(0.8, t[1] / max * 100), r = '<rect class="' + t[0] + '" x="' + desde.toFixed(2) + '" width="' + w.toFixed(2) + '" height="12"/>';
+          desde += w; return r;
+        }).join('');
+        var dicho = [x.pronto ? x.pronto + ' por caducar' : '', x.mal ? x.mal + ' caducadas' : ''].filter(Boolean).join(', ');
+        return '<div class="horiz apilada"><span>' + esc(u.nombre) + '</span><b>' + esc(total + ' pz') + '</b><svg viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="' + esc(u.nombre + ': ' + total + ' piezas' + (dicho ? ', ' + dicho : '')) + '">' + tramos + '</svg>' + (dicho ? '<small>' + esc(dicho) + '</small>' : '') + '</div>';
+      }).join('') + '<div class="g-letras"><span><i class="g-bien"></i>Al día</span><span><i class="g-pronto"></i>Caduca en 30 días</span><span><i class="g-mal"></i>Caducadas</span></div>';
     }
     var ADENTRO_TARJETA = {
       ventas: function (r) {
+        var p = periodo === 'dia' ? r.dia : (r.periodos || {})[periodo];
+        if (!p) return pildoras() + espera;
+        var cuerpo = cifras([['Vendido', dinero(p.vendido)], [periodo === 'dia' ? 'Cobrado hoy' : 'Cobrado', dinero(p.cobrado)], ['A crédito', dinero(p.credito)], ['Notas', p.notas]]);
+        if (periodo === 'mes') {
+          var dias = p.dias || [], max = Math.max.apply(null, dias.concat([1])), ancho = 100 / Math.max(dias.length, 1);
+          return pildoras() + cuerpo + '<h4>Día por día en ' + esc(mesTxt(p.mes)) + '</h4><svg class="grafica g-mes" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Ventas de cada día del mes">' +
+            dias.map(function (v, i) { var h = v > 0 ? Math.max(0.8, v / max * 38) : 0.3; return '<g><rect class="g-barra" x="' + (i * ancho + ancho * 0.14).toFixed(2) + '" y="' + (40 - h).toFixed(2) + '" width="' + (ancho * 0.72).toFixed(2) + '" height="' + h.toFixed(2) + '"/><title>Día ' + (i + 1) + ': ' + esc(dinero(v)) + '</title></g>'; }).join('') +
+            '</svg><div class="g-eje"><span>día 1</span><span>hoy, ' + dias.length + '</span></div>';
+        }
         var maxS = Math.max.apply(null, r.semana.map(function (d) { return d.vendido; }).concat([1]));
-        return cifras([['Vendido', dinero(r.dia.vendido)], ['Cobrado hoy', dinero(r.dia.cobrado)], ['A crédito', dinero(r.dia.credito)], ['Notas', r.dia.notas]]) +
+        return pildoras() + cuerpo +
           '<h4>Últimos 7 días</h4><div class="barras">' + r.semana.map(function (d) { return '<div class="dia7" title="' + esc(fechaDMA(d.dia) + ': ' + dinero(d.vendido)) + '"><span class="b-val">' + esc(d.vendido >= 1000 ? '$' + (d.vendido / 1000).toFixed(1) + ' mil' : '$' + Math.round(d.vendido)) + '</span><i data-alto="' + Math.round(d.vendido / maxS * 100) + '"></i><span>' + esc(String(d.dia).slice(8, 10)) + '</span></div>'; }).join('') + '</div>';
       },
+      camionetas: function () { return existenciasPorLugar(); },
       cobrar: function (r, g) {
         if (!r.cobrar) return espera;
         if (!r.cobrar.n) return '<p class="sub">Nadie te debe.</p>' + atajo('cobranza', 'Abrir Cobranza');
         return dato(dinero(r.cobrar.total), r.cobrar.vencido > 0 ? dinero(r.cobrar.vencido) + ' ya vencido' : 'nada vencido') + graficaCobrar(r.cobrar.total, r.cobrar.vencido) +
-          filas(r.cobrar.items.slice(0, g ? 8 : 4).map(function (c) { return [esc(c.nombre), c.vencido > 0 ? '<span class="etq pronto">Vencido ' + esc(dinero(c.vencido)) + '</span>' : '<b>' + esc(dinero(c.saldo)) + '</b>', 'data-cli="' + esc(c.id) + '"']; })) + atajo('cobranza', 'Abrir Cobranza');
+          filas(r.cobrar.items.slice(0, g ? 8 : 4).map(function (c) { return [esc(c.nombre), c.vencido > 0 ? '<span class="etq caduca">Vencido ' + esc(dinero(c.vencido)) + '</span>' : '<b>' + esc(dinero(c.saldo)) + '</b>', 'data-cli="' + esc(c.id) + '"']; })) + atajo('cobranza', 'Abrir Cobranza');
       },
       pagar: function (r, g) {
         var p = r.pagar;
         if (!p) return espera;
         return (p.n ? dato(dinero(p.total), p.vencido > 0 ? dinero(p.vencido) + ' ya vencido' : (p.semana > 0 ? dinero(p.semana) + ' vence en 7 días' : 'nada vence esta semana')) +
-          filas(p.items.slice(0, g ? 8 : 4).map(function (x) { return [esc(x.nombre), x.vencido > 0 ? '<span class="etq pronto">Vencido ' + esc(dinero(x.vencido)) + '</span>' : '<b>' + esc(dinero(x.saldo)) + '</b>', 'data-provee="' + esc(x.id) + '" data-nom="' + esc(x.nombre) + '"']; })) : '<p class="sub">No se debe nada a proveedores.</p>') + atajo('proveedores', 'Abrir Proveedores');
+          filas(p.items.slice(0, g ? 8 : 4).map(function (x) { return [esc(x.nombre), x.vencido > 0 ? '<span class="etq caduca">Vencido ' + esc(dinero(x.vencido)) + '</span>' : '<b>' + esc(dinero(x.saldo)) + '</b>', 'data-provee="' + esc(x.id) + '" data-nom="' + esc(x.nombre) + '"']; })) : '<p class="sub">No se debe nada a proveedores.</p>') + atajo('proveedores', 'Abrir Proveedores');
       },
       resurtir: function (r, g) {
         var l = estado.ex ? itemsResurtir() : null;
@@ -11263,7 +11527,8 @@
           '<div class="acciones"><button type="button" class="btn-chico lleno" data-ir="pedir">Armar pedidos</button></div>';
       },
       caduca: function (r, g) {
-        var tramos = r.caducan.tramos ? '<h4>Cuánto y cuándo</h4>' + horiz(r.caducan.tramos.map(function (t) { return ['En ' + t.dias + ' días', t.piezas, t.piezas + ' pz' + (t.dinero === null || t.dinero === undefined ? '' : ' · ' + dinero(t.dinero))]; })) : '';
+        var malas = estado.ex ? estado.ex.filas.reduce(function (t, e) { return t + (e.F + e.NF > 0 && yaCaduco(e.caducidad) ? e.F + e.NF : 0); }, 0) : 0;
+        var tramos = r.caducan.tramos ? '<h4>Cuánto y cuándo</h4>' + horiz((malas ? [['Ya caducadas', malas, malas + ' pz', 'g-mal']] : []).concat(r.caducan.tramos.map(function (t) { return ['En ' + t.dias + ' días', t.piezas, t.piezas + ' pz' + (t.dinero === null || t.dinero === undefined ? '' : ' · ' + dinero(t.dinero)), 'g-pronto']; }))) : '';
         if (!r.caducan.n) return '<p class="sub">Nada caduca en los próximos 30 días.</p>' + tramos + atajo('caduca', 'Ver caducidades');
         // v17: el mismo número que la lista de Caducidades: un lote en dos almacenes son dos renglones.
         var en30 = TRAMOS.filter(function (t) { return t.id === 'd30'; })[0], n = estado.ex ? estado.ex.filas.filter(function (e) { return e.F + e.NF > 0 && en30.entra(diasParaCaducar(e.caducidad)); }).length : r.caducan.n;
@@ -11283,7 +11548,7 @@
       },
       vendedor: function (r) { return !r.vendedores ? espera : '<h4>Últimos 7 días</h4>' + (horiz(r.vendedores.map(function (v) { return [v.nombre, v.total, dinero(v.total)]; })) || '<p class="sub">Sin ventas.</p>'); },
       top: function (r, g) { return !r.top ? espera : '<h4>Últimos 7 días, en piezas</h4>' + (horiz(r.top.slice(0, g ? 8 : 5).map(function (p) { return [p.nombre, p.piezas, p.piezas]; })) || '<p class="sub">Sin ventas.</p>'); },
-      mes: function (r) { return !r.mes ? espera : htmlEsteMes(r.mes, horiz); },
+      mes: function (r) { return !r.mes ? espera : htmlAnillo(r.periodos && r.periodos.mes, r.mes) + htmlEsteMes(r.mes, horiz); },
       surtir: function (r, g) {
         var x = r.surtir;
         if (!x) return espera;
@@ -11361,6 +11626,12 @@
         cambiar(function () { acomodo = leerAcomodo(''); });
         avisarConDeshacer('El tablero volvió a su acomodo original.', function () { if (vigente(gen)) cambiar(function () { acomodo = antes; }); });
       };
+      cadaUno(caja, '[data-periodo]', function (b) {
+        b.onclick = function () {
+          periodo = b.dataset.periodo; escribir('jea_periodo', periodo); pintar(ultimo);
+          var yo = document.querySelector('#tbCuerpo [data-periodo="' + periodo + '"]'); if (yo) yo.focus();
+        };
+      });
       Array.prototype.forEach.call(caja.querySelectorAll('[data-tar]'), conectarTarjeta);
       rompecabezas(caja.querySelector('.dash'));
     }
@@ -12712,6 +12983,14 @@
     return '<div class="g-parte"><svg class="grafica" viewBox="0 0 100 14" preserveAspectRatio="none" role="img" aria-label="Por vencer ' + esc(dinero(redondo(total - vencido))) + ', vencido ' + esc(dinero(vencido)) + '">' + (p > 0 ? '<rect class="g-bien" x="0" width="' + Math.max(0, p - (v ? 0.4 : 0)).toFixed(2) + '" height="14"/>' : '') + (v > 0 ? '<rect class="g-mal" x="' + (p + (p ? 0.4 : 0)).toFixed(2) + '" width="' + Math.max(0.6, v - 0.4).toFixed(2) + '" height="14"/>' : '') + '</svg>' +
       '<div class="g-letras"><span><i class="g-bien"></i>Por vencer <b>' + esc(dinero(redondo(total - vencido))) + '</b></span><span><i class="g-mal"></i>Vencido <b>' + esc(dinero(vencido)) + '</b></span></div></div>';
   }
+  /** v20: anillo de lo cobrado este mes contra lo vendido este mes. p: periodos.mes; m: la tarjeta del mes. */
+  function htmlAnillo(p, m) {
+    if (!p) return '';
+    var vendido = m.vendido, cobrado = p.cobrado, pct = vendido > 0 ? Math.round(cobrado / vendido * 100) : 0, lleno = Math.max(0, Math.min(100, pct));
+    return '<div class="anillo"><div class="a-caja"><svg viewBox="0 0 42 42" role="img" aria-label="Cobrado ' + esc(dinero(cobrado)) + ' de ' + esc(dinero(vendido)) + ' vendidos este mes"><circle class="a-fondo" cx="21" cy="21" r="15.9155"/>' +
+      (lleno > 0 ? '<circle class="a-bien" cx="21" cy="21" r="15.9155" stroke-dasharray="' + lleno + ' ' + (100 - lleno) + '" stroke-dashoffset="25"/>' : '') + '</svg><b class="a-num">' + (vendido > 0 ? (pct > 100 ? '+100' : pct) + '%' : '–') + '</b></div>' +
+      '<div><h4>Cobrado contra vendido</h4><div>Cobrado <b>' + esc(dinero(cobrado)) + '</b></div><div>Vendido <b>' + esc(dinero(vendido)) + '</b></div>' + (cobrado > vendido + 0.005 ? '<div class="sub">Incluye pagos de ventas de antes.</div>' : '') + '</div></div>';
+  }
   /** Este mes: ventas día por día, comprado contra vendido y la ganancia con lo que se le resta. */
   function htmlEsteMes(m, horiz) {
     var max = Math.max.apply(null, m.dias.concat([1])), n = m.dias.length, ancho = 100 / Math.max(n, 1), mejor = m.dias.indexOf(Math.max.apply(null, m.dias));
@@ -13333,4 +13612,8 @@
   if ((document.documentElement.getAttribute('data-version') || VERSION_APP) !== VERSION_APP) {
     try { if (!sessionStorage.getItem('jea_mezcla')) { sessionStorage.setItem('jea_mezcla', '1'); recargarApp(); } } catch (e) { /* sin almacén no se insiste */ }
   }
+  prepararAspecto();
+  // La app abrió completa: ya no hace falta la pantalla de falla.js.
+  var abriendo = $vista.querySelector('[data-abriendo]');
+  if (abriendo) abriendo.removeAttribute('data-abriendo');
 })();
