@@ -435,7 +435,7 @@
     return (NIVEL[tabla[accion]] || 0) >= NIVEL[minimo || 'VER'];
   }
 
-  var NOMBRE_ROL = { ADMIN: 'Admin', ALMACEN: 'Almacén', VENDEDOR: 'Vendedor', ADMINISTRATIVO: 'Administrativo', DIRECCION: 'Dirección', FACTURACION: 'Facturación' };
+  var NOMBRE_ROL = { ADMIN: 'Soporte', ALMACEN: 'Almacén', VENDEDOR: 'Vendedor', ADMINISTRATIVO: 'Administrativo', DIRECCION: 'Dirección', FACTURACION: 'Facturación' };
   var NOMBRE_TIPO = { GENERAL: 'Almacén general', CAMIONETA: 'Camioneta', FIJO: 'Almacén fijo' };
 
   var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -1460,6 +1460,56 @@
     ponerNoche();
   }
 
+  // ---------- v20: tomar la foto con la cámara ----------
+  //
+  // Varios Android, con un campo de archivo, solo dejan escoger de la galería. Junto a cada campo de foto va un botón
+  // (solo el ícono) que abre la cámara y deja la foto en ese mismo campo. Solo en teléfonos y tabletas.
+
+  function hayCamaraDeFotos() {
+    try { return !!window.DataTransfer && window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+  }
+  function tomarFoto(campo) {
+    var c = document.createElement('input');
+    c.type = 'file';
+    c.accept = 'image/*';
+    c.setAttribute('capture', 'environment');
+    c.className = 'oculto camara-tmp';
+    Array.prototype.forEach.call(document.querySelectorAll('input.camara-tmp'), function (x) { x.parentNode.removeChild(x); });
+    c.onchange = function () {
+      if (!c.files || !c.files[0] || !document.contains(campo)) return;
+      var d = new window.DataTransfer();
+      d.items.add(c.files[0]);
+      campo.files = d.files;
+      campo.dispatchEvent(new window.Event('change', { bubbles: true }));
+      if (c.parentNode) c.parentNode.removeChild(c);
+    };
+    document.body.appendChild(c);
+    c.click();
+  }
+  function ponerCamaras() {
+    Array.prototype.forEach.call(document.querySelectorAll('input[type=file][accept*="image/*"]:not([data-camara]):not(.camara-tmp)'), function (campo) {
+      campo.setAttribute('data-camara', '1');
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn-camara';
+      b.setAttribute('aria-label', 'Tomar foto con la cámara');
+      b.title = 'Tomar foto';
+      b.innerHTML = ICONO_CAMARA;
+      b.onclick = function () { tomarFoto(campo); };
+      if (campo.classList.contains('oculto')) { campo.parentNode.insertBefore(b, campo.nextSibling); return; }
+      var caja = document.createElement('div');
+      caja.className = 'con-camara';
+      campo.parentNode.insertBefore(caja, campo);
+      caja.appendChild(campo);
+      caja.appendChild(b);
+    });
+  }
+  function vigilarCamaras() {
+    if (!hayCamaraDeFotos() || !window.MutationObserver) return;
+    new window.MutationObserver(ponerCamaras).observe(document.body, { childList: true, subtree: true });
+    ponerCamaras();
+  }
+
   // ---------- v20: tarjetas de vidrio ----------
   //
   // Translúcidas sobre un fondo con manchas suaves de color. No desenfocan cada tarjeta (eso sí alenta): solo la
@@ -2194,8 +2244,8 @@
   function pantallaSinServidor() {
     menuVisible(false);
     $vista.innerHTML = '<div class="panel"><h2>Falta conectar este teléfono</h2>' +
-      (googlePuesto() ? '<p>Entra una vez con tu cuenta de Google. Después usas tu PIN de siempre.</p><button type="button" class="btn" id="enGoogle">Entrar con Google</button><p class="sub">O abre el enlace que te mandó el administrador de JEA.</p>' :
-      '<p>Abre el enlace que te mandó el administrador de JEA. Solo se hace una vez por teléfono.</p>') +
+      (googlePuesto() ? '<p>Entra una vez con tu cuenta de Google. Después usas tu PIN de siempre.</p><button type="button" class="btn" id="enGoogle">Entrar con Google</button><p class="sub">O abre el enlace que te mandó Soporte de JEA.</p>' :
+      '<p>Abre el enlace que te mandó Soporte de JEA. Solo se hace una vez por teléfono.</p>') +
       // En iPhone, la app instalada no comparte lo guardado en Safari: el enlace se pega aquí.
       '<form id="fEnlace"><label for="enPegar">¿Instalaste JEA en el iPhone? Copia el enlace y pégalo aquí</label><input id="enPegar" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="400" required placeholder="Pega el enlace">' +
       '<button class="btn" type="submit">Conectar</button></form></div>';
@@ -2352,7 +2402,7 @@
     return (NOMBRE_ROL[v.rol] || v.rol) + (v.nombre ? ' · ' + v.nombre : (v.rol === 'VENDEDOR' ? ' sin camioneta' : ''));
   }
 
-  /** Franja fija "Viendo como …  [Volver a Admin]" mientras dura "Ver como". */
+  /** Franja fija "Viendo como …  [Volver a Soporte]" mientras dura "Ver como". */
   function pintarVerComo() {
     var f = document.getElementById('verComoFranja');
     if (!estado.verComo || !estado.usuario) { if (f) f.parentNode.removeChild(f); return; }
@@ -2364,7 +2414,7 @@
       var menu = document.getElementById('menu');
       menu.parentNode.insertBefore(f, menu);
     }
-    f.innerHTML = '<span>Viendo como <strong>' + esc(nombreVerComo()) + '</strong></span><button type="button" id="verComoSalir">Volver a Admin</button>';
+    f.innerHTML = '<span>Viendo como <strong>' + esc(nombreVerComo()) + '</strong></span><button type="button" id="verComoSalir">Volver a Soporte</button>';
     document.getElementById('verComoSalir').onclick = function () { cambiarVerComo(null); };
   }
 
@@ -2378,7 +2428,7 @@
     cerrarVentanaUI();
     pintarVerComo();
     subir = true;
-    avisar(v ? 'Ahora ves la app como ' + nombreVerComo() + '.' : 'Volviste a tu perfil de administrador.');
+    avisar(v ? 'Ahora ves la app como ' + nombreVerComo() + '.' : 'Volviste a tu perfil de Soporte.');
     iniciar();
   }
 
@@ -5824,7 +5874,7 @@
       var ul = document.getElementById('eqLista'), go = document.getElementById('goPanel');
       if (!vigente(gen) || !ul) return;
       ul.innerHTML = r.equipos.map(function (x, i) {
-        var este = x.equipo === idEquipo() && x.usuario_id === (estado.usuario || {}).id, puedeE = !este && (esAdminReal() || x.rol !== 'Admin');
+        var este = x.equipo === idEquipo() && x.usuario_id === (estado.usuario || {}).id, puedeE = !este && (esAdminReal() || x.rol !== 'Soporte' && x.rol !== 'Admin');
         return '<li><strong>' + esc(x.usuario) + '</strong> <span class="etq">' + esc(x.rol) + '</span>' + (este ? ' <span class="etq ok">Este equipo</span>' : (x.estado === 'NUEVO' ? ' <span class="etq pronto">Nuevo</span>' : (x.estado === 'FUERA' ? ' <span class="etq caduca">Sin acceso</span>' : ''))) +
           '<div class="sub">' + [x.aparato || 'Equipo sin nombre', x.version ? 'versión ' + x.version : '', x.origen === 'GOOGLE' ? 'conectado con Google' : '', haceDia(x.visto)].filter(Boolean).map(esc).join(' · ') + '</div>' +
           (puedeE ? '<div class="acciones">' + (x.estado === 'FUERA' ? '<button type="button" class="btn-chico" data-eq="PERMITIR" data-i="' + i + '">Permitir otra vez</button>' : (x.estado === 'NUEVO' ? '<button type="button" class="btn-chico lleno" data-eq="PERMITIR" data-i="' + i + '">Lo conozco</button>' : '') + '<button type="button" class="btn-chico" data-eq="SACAR" data-i="' + i + '">Sacar este equipo</button>') + '</div>' : '') + '</li>';
@@ -5869,7 +5919,7 @@
     var verUs = puedeP('usuarios', 'VER'), editarUs = puedeP('usuarios', 'EDITAR');
     var rolesAlta = [{ valor: 'VENDEDOR', texto: 'Vendedor' }, { valor: 'FACTURACION', texto: 'Facturación' }];
     if (admin) rolesAlta.unshift({ valor: 'DIRECCION', texto: 'Dirección' });
-    if (soporte) rolesAlta.push({ valor: 'ADMIN', texto: 'Admin (soporte)' });
+    if (soporte) rolesAlta.push({ valor: 'ADMIN', texto: 'Soporte' });
     // Los perfiles de antes (Almacén, Administrativo) solo se ofrecen a quien todavía los tiene.
     function rolesPara(rol) { return !rol || rolesAlta.some(function (r) { return r.valor === rol; }) ? rolesAlta : rolesAlta.concat([{ valor: rol, texto: (NOMBRE_ROL[rol] || rol) + ' (de antes)' }]); }
     var SENCILLA = [{ valor: '', texto: 'No' }, { valor: 'SENCILLA', texto: 'Sí: letra grande y paso a paso' }];
@@ -5886,7 +5936,7 @@
           '<div class="fila"><div><label>Perfil</label><select name="rol" id="usRol">' + opciones(rolesAlta, 'VENDEDOR') + '</select></div>' +
           '<div><label for="usPin">PIN, 6 a 8 dígitos</label>' + campoPin('usPin', 'pin', true) + '</div></div><div id="usVistaCaja"><label for="usVista">Vista sencilla en su teléfono</label><select id="usVista" name="vista">' + opciones(SENCILLA, '') + '</select></div><p class="sub">Al entrar por primera vez se le pide cambiarlo.</p>' +
           '<button class="btn" type="submit">Agregar usuario</button></form>' : '') + '</div>' : '') +
-      pest('permisos', admin ? '<div class="panel"><h3>Permisos</h3>' + info('Qué puede hacer cada perfil. Toca una casilla para cambiarla.', 'El cambio es solo para ese perfil en esa acción. El administrador siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona.') +
+      pest('permisos', admin ? '<div class="panel"><h3>Permisos</h3>' + info('Qué puede hacer cada perfil. Toca una casilla para cambiarla.', 'El cambio es solo para ese perfil en esa acción. Soporte siempre puede todo. Cada cambio queda registrado y aplica en la siguiente acción de esa persona.') +
         '<div id="permTabla">Cargando…</div><h3>Cambios recientes</h3><ul class="lista caja-desliza" id="permCambios"></ul></div>' +
         '<div class="panel"><h3>Botones de cada perfil</h3>' + info('Los botones de abajo con los que arranca cada perfil.', 'Inicio va siempre primero. Cada persona puede cambiar los suyos en "Más".') +
         '<ul class="lista" id="barrasLista"></ul></div>' : '') +
@@ -5921,7 +5971,7 @@
       '<div class="panel" id="ajVidrioPanel"><h3>Tarjetas de vidrio</h3><label class="casilla interruptor" for="ajVidrio"><input type="checkbox" id="ajVidrio" role="switch"' + (hayVidrio() ? ' checked' : '') + '> Tarjetas translúcidas</label><p class="sub">Apágalo si la app se siente lenta en este equipo.</p></div>' +
       '<div class="panel" id="ajVerPanel">' + htmlVersion('') + '</div>' +
       (admin ? '' : avisoPriv) +
-      (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3>' + info('Prueba la app como la ve otro perfil. <b>Lo que guardes queda a tu nombre</b>, con la marca del perfil.', 'Son los mismos permisos y las mismas pantallas. Arriba verás una franja para volver a Admin.') +
+      (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3>' + info('Prueba la app como la ve otro perfil. <b>Lo que guardes queda a tu nombre</b>, con la marca del perfil.', 'Son los mismos permisos y las mismas pantallas. Arriba verás una franja para volver a Soporte.') +
         '<label for="vcRol">Perfil</label><select id="vcRol"><option value="">Elige</option><option value="DIRECCION">Dirección</option><option value="VENDEDOR">Vendedor</option><option value="FACTURACION">Facturación</option><option value="ALMACEN">Almacén (de antes)</option><option value="ADMINISTRATIVO">Administrativo (de antes)</option></select>' +
         '<div id="vcVendedorCaja" class="oculto"><label for="vcVendedor">¿Qué vendedor? (para ver su camioneta)</label><select id="vcVendedor"><option value="">Sin camioneta</option></select><p class="nota-caja oculto" id="vcSinVen">Todavía no hay usuarios con perfil Vendedor. Crea uno en Más, Usuarios, y asígnale su camioneta en Almacenes.</p></div>' +
         '<button class="btn" type="button" id="vcEntrar">Ver como este perfil</button></div>' : '') +
@@ -6244,7 +6294,7 @@
       var br;
       var cuerpo = ventana({
         titulo: rolTexto + ': ' + a.texto,
-        html: '<form id="fPerm"><div class="borrador-aviso"></div><div id="permConflicto"></div><p class="sub">Solo cambia lo que puede hacer el perfil <b>' + esc(rolTexto) + '</b> en esta acción. Ahora: <b>' + esc(NIVELES[actual[rolElegido]] || actual[rolElegido]) + '</b>. El administrador siempre puede todo.</p>' +
+        html: '<form id="fPerm"><div class="borrador-aviso"></div><div id="permConflicto"></div><p class="sub">Solo cambia lo que puede hacer el perfil <b>' + esc(rolTexto) + '</b> en esta acción. Ahora: <b>' + esc(NIVELES[actual[rolElegido]] || actual[rolElegido]) + '</b>. Soporte siempre puede todo.</p>' +
           roles.map(function (r) {
             return '<label for="perm_' + esc(r.rol) + '">' + esc(r.texto) + '</label><select id="perm_' + esc(r.rol) + '" name="' + esc(r.rol) + '" data-rol="' + esc(r.rol) + '">' +
               opciones(a.niveles.map(function (n) { return { valor: n.nivel, texto: n.texto }; }), d.matriz[r.rol][clave]) + '</select>';
@@ -6427,10 +6477,10 @@
       { id: 'mostrador', texto: 'Venta de mostrador', ver: puedeP('mostrador', 'EDITAR') && rolEf() !== 'VENDEDOR' },
       { id: 'notas', texto: 'Notas', ver: puedeP('ventas', 'VER') },
       { id: 'pedidos', texto: 'Pedidos', ver: puedeP('pedidos', 'VER') },
-      // v11: las solicitudes se aprueban en Revisar; aquí quien las pide ve las suyas y su estado.
-      { id: 'solicitudes', texto: 'Mis solicitudes', ver: puedeP('ventas', 'EDITAR') && !puedeP('aprobar', 'EDITAR') },
       { id: 'ruta', texto: 'Cierre de ruta', ver: puedeP('cierre_ruta', 'VER') || !!miCamioneta() },
-      { id: 'oficina', texto: 'Cierre de oficina', ver: puedeP('cierre_ruta', 'VER') && rolEf() !== 'VENDEDOR' }
+      { id: 'oficina', texto: 'Cierre de oficina', ver: puedeP('cierre_ruta', 'VER') && rolEf() !== 'VENDEDOR' },
+      // v11: las solicitudes se aprueban en Revisar; aquí quien las pide ve las suyas y su estado.
+      { id: 'solicitudes', texto: 'Mis solicitudes', ver: puedeP('ventas', 'EDITAR') && !puedeP('aprobar', 'EDITAR') }
     ].filter(function (s) { return s.ver; });
   }
   /** El apartado de Ventas que se ve: el pedido, o el primero que le toca a su perfil. */
@@ -13613,6 +13663,7 @@
     try { if (!sessionStorage.getItem('jea_mezcla')) { sessionStorage.setItem('jea_mezcla', '1'); recargarApp(); } } catch (e) { /* sin almacén no se insiste */ }
   }
   prepararAspecto();
+  vigilarCamaras();
   // La app abrió completa: ya no hace falta la pantalla de falla.js.
   var abriendo = $vista.querySelector('[data-abriendo]');
   if (abriendo) abriendo.removeAttribute('data-abriendo');

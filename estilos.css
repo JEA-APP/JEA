@@ -1350,7 +1350,7 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
 
 /* ---------- versión 20 ---------- */
 /* Lo que solo dura mientras se actualiza flota arriba a la derecha: al quitarse, nada se mueve. */
-.estado-datos.flota { position: fixed; top: calc(var(--cab) - 12px); right: 10px; z-index: 3; max-width: min(86vw, 440px); margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--panel); color: var(--suave); box-shadow: var(--sombra-chica); font-size: 13px; line-height: 1.35; text-align: right; pointer-events: none; }
+.estado-datos.flota { position: fixed; top: calc(var(--cab) - 12px); right: 10px; z-index: 5; max-width: min(86vw, 440px); margin: 0; padding: 6px 12px; border-radius: 999px; background: var(--panel); color: var(--suave); box-shadow: var(--sombra-chica); font-size: 13px; line-height: 1.35; text-align: right; pointer-events: none; }
 .estado-datos.linea-fija:empty { display: block; min-height: 20px; }
 .actualiza { position: fixed; top: calc(var(--cab) - 14px); right: 10px; left: auto; width: max-content; max-width: calc(100% - 20px); padding: 6px 14px; border-radius: 999px; box-shadow: var(--sombra); z-index: 5; }
 
@@ -1390,19 +1390,36 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
 .noche-btn.es-noche .sol { display: block; }
 @media (min-width: 1024px) { .barra .noche-btn { display: inline-flex; align-items: center; justify-content: center; } }
 
-/* Tarjetas de vidrio: translúcidas sobre manchas suaves de color. No desenfocan cada tarjeta (alentaría). */
+/* Tarjetas de vidrio: translúcidas, con brillo y filo claro, sobre manchas de color que se ven a través de ellas.
+   No desenfocan cada tarjeta (alentaría y detrás solo hay color): desenfocan las barras fijas, por donde pasa el contenido. */
 body.vidrio::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(60vmax 45vmax at 0% 18%, var(--mancha1), transparent 70%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 70%), radial-gradient(50vmax 40vmax at 25% 100%, var(--mancha3), transparent 70%), var(--fondo); }
-body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.18); }
-body.vidrio.c-pro { --mancha1: rgba(6,107,125,.36); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(6,150,120,.2); }
-body.vidrio.c-cli { --mancha1: rgba(107,47,179,.3); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(190,80,160,.18); }
-body.vidrio.c-fac { --mancha1: rgba(0,32,96,.3); --mancha2: rgba(36,90,197,.22); --mancha3: rgba(7,125,146,.18); }
-body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), body.vidrio .f-renglon:where(:not(.falta)) {
-  background-color: rgba(255,255,255,.7); background-image: linear-gradient(135deg, rgba(255,255,255,.55), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.85), 0 8px 24px rgba(0,32,96,.13); }
-body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)) { background-color: rgba(255,255,255,.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.9), 0 2px 8px rgba(0,32,96,.08); }
+  background: radial-gradient(circle 24vmax at 92% 24%, var(--mancha2), var(--mancha2) 30%, transparent 100%), radial-gradient(circle 22vmax at 6% 46%, var(--mancha1), var(--mancha1) 30%, transparent 100%), radial-gradient(circle 24vmax at 82% 76%, var(--mancha3), var(--mancha3) 30%, transparent 100%), radial-gradient(60vmax 45vmax at 0% 8%, var(--mancha1), transparent 75%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 75%), radial-gradient(50vmax 40vmax at 20% 100%, var(--mancha3), transparent 75%), var(--fondo); }
+body.vidrio { --mancha1: rgba(36,90,197,.46); --mancha2: rgba(7,125,146,.36); --mancha3: rgba(107,47,179,.3); }
+body.vidrio.c-pro { --mancha1: rgba(6,107,125,.46); --mancha2: rgba(36,90,197,.3); --mancha3: rgba(6,150,120,.32); }
+body.vidrio.c-cli { --mancha1: rgba(107,47,179,.4); --mancha2: rgba(36,90,197,.3); --mancha3: rgba(190,80,160,.3); }
+body.vidrio.c-fac { --mancha1: rgba(0,32,96,.4); --mancha2: rgba(36,90,197,.32); --mancha3: rgba(7,125,146,.3); }
+body.vidrio { --suave: #364159; --v-fondo: rgba(255,255,255,.48); --v-brillo1: rgba(255,255,255,.6); --v-brillo2: rgba(255,255,255,.06); --v-brillo3: rgba(255,255,255,.28); --v-borde: rgba(255,255,255,.95); --v-sombra: rgba(0,32,96,.18); --v-dentro: rgba(255,255,255,.45); --v-barra: rgba(255,255,255,.55); --v-aviso: rgba(255,246,222,.55); --v-reflejo: rgba(255,255,255,.95); --v-reflejo2: rgba(255,255,255,.4); --v-franja: rgba(255,255,255,.38); --v-filo: #ffffff; --v-contorno: rgba(20,48,120,.2); }
+body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), body.vidrio .f-renglon:where(:not(.falta)), body.vidrio .fijo-arriba.nada, body.vidrio .cliente-caja, body.vidrio .vista > :is(h2, .titulo-lapiz, #tbCab, .tb-cab):first-child {
+  background-color: var(--v-fondo); background-image: linear-gradient(180deg, var(--v-reflejo), var(--v-reflejo2) 26px, rgba(255,255,255,0) 58px), linear-gradient(115deg, rgba(255,255,255,0) 36%, var(--v-franja) 46%, rgba(255,255,255,0) 58%), linear-gradient(135deg, var(--v-brillo1), var(--v-brillo2) 45%, var(--v-brillo3)); box-shadow: inset 0 2px 0 var(--v-filo), inset 0 0 0 1px var(--v-borde), 0 0 0 1px var(--v-contorno), 0 10px 28px var(--v-sombra); }
+body.vidrio .fijo-arriba:not(.nada) { background-color: var(--v-aviso); background-image: linear-gradient(180deg, var(--v-reflejo), var(--v-reflejo2) 26px, rgba(255,255,255,0) 58px), linear-gradient(115deg, rgba(255,255,255,0) 36%, var(--v-franja) 46%, rgba(255,255,255,0) 58%), linear-gradient(135deg, var(--v-brillo1), var(--v-brillo2) 45%, var(--v-brillo3)); box-shadow: inset 0 3px 0 var(--v-filo), inset 0 0 0 1.5px #edbf5e, 0 0 0 1px var(--v-contorno), 0 10px 28px var(--v-sombra); }
+body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)), body.vidrio .cliente-caja .lista li { background-color: var(--v-dentro); background-image: none; box-shadow: inset 0 0 0 1px var(--v-borde), 0 2px 8px rgba(0,32,96,.08); }
+body.vidrio .panel .cifras > div, body.vidrio .panel .cuentas { background-color: var(--v-dentro); box-shadow: inset 0 0 0 1px var(--v-borde); }
 body.vidrio .dash > .panel.mueve { background-color: var(--panel); background-image: none; }
-body.vidrio .barra-abajo, body.vidrio.con-menu .menu { background-color: rgba(255,255,255,.72); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); }
+body.vidrio .barra, body.vidrio .barra-abajo, body.vidrio.con-menu .menu { background-color: var(--v-barra); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
 body.vidrio .fantasma { background: var(--fondo); }
+/* v20: en el teléfono, el nombre queda entre el logo y los botones, sin encimarse. */
+@media (max-width: 1023px) {
+  .barra > picture { flex: none; width: 106px; }
+  .barra > .barra-der { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+  .barra .barra-der > * { flex: none; }
+  .barra .barra-der > .quien { flex: 0 1 auto; min-width: 0; }
+}
+/* v20: botón de cámara junto a los campos de foto. */
+.con-camara { display: flex; align-items: center; gap: 8px; }
+.con-camara > input[type=file] { flex: 1 1 0; min-width: 0; }
+.btn-camara { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 48px; margin: 0; padding: 0; border: 0; border-radius: 12px; background: var(--sc); color: var(--s); box-shadow: inset 0 0 0 1.5px var(--sb); cursor: pointer; }
+.btn-camara .ic { width: 26px; height: 26px; }
+.enlace ~ .btn-camara { margin-left: 8px; vertical-align: middle; }
 /* ---------- modo noche (generado con herramientas/noche.py; no editar a mano) ---------- */
 @media screen and (min-width: 1024px) {
   html.noche { --fondo: #131926; --panel: #1e2638; --texto: #bdcbe8; --suave: #b4bbc9; --borde: #2e3e5c; --alerta: #f6c095; --plano: #1a2335; --raya: #2d3e5c; --sombra: 0 1px 1px rgba(0,0,0,0.29), 0 3px 6px rgba(0,0,0,0.24), 0 12px 24px rgba(0,0,0,0.34); --sombra-chica: 0 1px 1px rgba(0,0,0,0.29), 0 3px 8px rgba(0,0,0,0.29); --sc: #171e2e; --sb: #2d3d5c; --sc4: #1a2235; --sc7: #182032; --hundido: #192132; --banda: #192333; --seg: #141a28; --sb4: #2d3e5c; --s-luz: #7aa7ff; --s-tinta: #b1c7f6; }
@@ -1922,20 +1939,24 @@ body.vidrio .fantasma { background: var(--fondo); }
   html.noche .horiz rect.g-pronto { fill: #f4c97d; }
   html.noche .horiz rect.g-mal { fill: #e1918b; }
   html.noche .horiz.apilada small { color: var(--suave); }
-  html.noche body.vidrio::before { background: radial-gradient(60vmax 45vmax at 0% 18%, var(--mancha1), transparent 70%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 70%), radial-gradient(50vmax 40vmax at 25% 100%, var(--mancha3), transparent 70%), var(--fondo); }
-  html.noche body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.18); }
-  html.noche body.vidrio.c-pro { --mancha1: rgba(6,107,125,.36); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(6,150,120,.2); }
-  html.noche body.vidrio.c-cli { --mancha1: rgba(107,47,179,.3); --mancha2: rgba(36,90,197,.2); --mancha3: rgba(190,80,160,.18); }
-  html.noche body.vidrio.c-fac { --mancha1: rgba(0,32,96,.3); --mancha2: rgba(36,90,197,.22); --mancha3: rgba(7,125,146,.18); }
-  html.noche body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), html.noche body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), html.noche body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), html.noche body.vidrio .f-renglon:where(:not(.falta)) { background-color: rgba(30,39,60,0.7); background-image: linear-gradient(135deg, rgba(30,39,60,0.55), rgba(255,255,255,0) 60%); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09), 0 8px 24px rgba(0,0,0,0.31); }
-  html.noche body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)) { background-color: rgba(30,39,60,0.55); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.09), 0 2px 8px rgba(0,0,0,0.19); }
+  html.noche body.vidrio::before { background: radial-gradient(circle 24vmax at 92% 24%, var(--mancha2), var(--mancha2) 30%, transparent 100%), radial-gradient(circle 22vmax at 6% 46%, var(--mancha1), var(--mancha1) 30%, transparent 100%), radial-gradient(circle 24vmax at 82% 76%, var(--mancha3), var(--mancha3) 30%, transparent 100%), radial-gradient(60vmax 45vmax at 0% 8%, var(--mancha1), transparent 75%), radial-gradient(55vmax 50vmax at 100% 55%, var(--mancha2), transparent 75%), radial-gradient(50vmax 40vmax at 20% 100%, var(--mancha3), transparent 75%), var(--fondo); }
+  html.noche body.vidrio { --mancha1: rgba(36,90,197,.46); --mancha2: rgba(7,125,146,.36); --mancha3: rgba(107,47,179,.3); }
+  html.noche body.vidrio.c-pro { --mancha1: rgba(6,107,125,.46); --mancha2: rgba(36,90,197,.3); --mancha3: rgba(6,150,120,.32); }
+  html.noche body.vidrio.c-cli { --mancha1: rgba(107,47,179,.4); --mancha2: rgba(36,90,197,.3); --mancha3: rgba(190,80,160,.3); }
+  html.noche body.vidrio.c-fac { --mancha1: rgba(0,32,96,.4); --mancha2: rgba(36,90,197,.32); --mancha3: rgba(7,125,146,.3); }
+  html.noche body.vidrio { --suave: #bac1d1; }
+  html.noche body.vidrio .panel:where(:not(.fijo-arriba, .falla, .destino)), html.noche body.vidrio .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente, .lt-vacio)), html.noche body.vidrio :where(.mas-item, .alm-accion, .atajo, .btn-g:not(.verde, .urge)), html.noche body.vidrio .f-renglon:where(:not(.falta)), html.noche body.vidrio .fijo-arriba.nada, html.noche body.vidrio .cliente-caja, html.noche body.vidrio .vista > :is(h2, .titulo-lapiz, #tbCab, .tb-cab):first-child { background-color: var(--v-fondo); background-image: linear-gradient(180deg, var(--v-reflejo), var(--v-reflejo2) 26px, rgba(255,255,255,0) 58px), linear-gradient(115deg, rgba(255,255,255,0) 36%, var(--v-franja) 46%, rgba(255,255,255,0) 58%), linear-gradient(135deg, var(--v-brillo1), var(--v-brillo2) 45%, var(--v-brillo3)); box-shadow: inset 0 2px 0 var(--v-filo), inset 0 0 0 1px var(--v-borde), 0 0 0 1px var(--v-contorno), 0 10px 28px var(--v-sombra); }
+  html.noche body.vidrio .fijo-arriba:not(.nada) { background-color: var(--v-aviso); background-image: linear-gradient(180deg, var(--v-reflejo), var(--v-reflejo2) 26px, rgba(255,255,255,0) 58px), linear-gradient(115deg, rgba(255,255,255,0) 36%, var(--v-franja) 46%, rgba(255,255,255,0) 58%), linear-gradient(135deg, var(--v-brillo1), var(--v-brillo2) 45%, var(--v-brillo3)); box-shadow: inset 0 3px 0 var(--v-filo), inset 0 0 0 1.5px #edbf5e, 0 0 0 1px var(--v-contorno), 0 10px 28px var(--v-sombra); }
+  html.noche body.vidrio .panel .lista > li:where(:not(.falta, .cuadra, .no-cuadra, .reciente)), html.noche body.vidrio .cliente-caja .lista li { background-color: var(--v-dentro); background-image: none; box-shadow: inset 0 0 0 1px var(--v-borde), 0 2px 8px rgba(0,0,0,0.19); }
+  html.noche body.vidrio .panel .cifras > div, html.noche body.vidrio .panel .cuentas { background-color: var(--v-dentro); box-shadow: inset 0 0 0 1px var(--v-borde); }
   html.noche body.vidrio .dash > .panel.mueve { background-color: var(--panel); background-image: none; }
-  html.noche body.vidrio .barra-abajo, html.noche body.vidrio.con-menu .menu { background-color: rgba(30,39,60,0.72); }
+  html.noche body.vidrio .barra, html.noche body.vidrio .barra-abajo, html.noche body.vidrio.con-menu .menu { background-color: var(--v-barra); }
   html.noche body.vidrio .fantasma { background: var(--fondo); }
+  html.noche .btn-camara { border: 0; background: var(--sc); color: var(--s-luz); box-shadow: inset 0 0 0 1.5px var(--sb); }
 }
 @media screen and (min-width: 1024px) {
   html.noche { color-scheme: dark; --peligro-luz: #ff9d97; --s-luz: #8fb2ff; --s-tinta: #c3d5ff; }
-  html.noche body.vidrio { --mancha1: rgba(36,90,197,.26); --mancha2: rgba(7,125,146,.18); --mancha3: rgba(107,47,179,.16); }
+  html.noche body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.22); --suave: #b4bbc9; --v-fondo: rgba(30,39,60,.55); --v-brillo1: rgba(255,255,255,.09); --v-brillo2: rgba(255,255,255,0); --v-brillo3: rgba(255,255,255,.04); --v-borde: rgba(255,255,255,.16); --v-sombra: rgba(0,0,0,.45); --v-dentro: rgba(18,24,38,.5); --v-barra: rgba(22,29,45,.62); --v-aviso: rgba(62,50,22,.55); --v-reflejo: rgba(255,255,255,.2); --v-reflejo2: rgba(255,255,255,.07); --v-franja: rgba(255,255,255,.05); --v-filo: rgba(255,255,255,.3); --v-contorno: rgba(0,0,0,.45); }
   html.noche .pildora.activo { background: #e6ecf8; color: #0e1a33; }
   html.noche .aviso:not(.error) { background: #2b3653; box-shadow: 0 8px 24px rgba(0,0,0,.6); }
   html.noche .logo-entrar { padding: 14px; border-radius: 18px; background: #f4f7fd; }
