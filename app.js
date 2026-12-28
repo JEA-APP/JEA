@@ -35,7 +35,7 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '21';
+  var VERSION_APP = '22';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -11364,6 +11364,14 @@
   };
   var tableroPorGuardar = null; // reloj del guardado del acomodo
 
+  // v22: vistas ya armadas del Tablero, solo en la computadora. Suben lo suyo sin tocar el acomodo de la persona.
+  var VISTAS_TABLERO = [
+    ['ventas', 'Ventas', 'ventas*,vendedor,mes*,top,surtir,inactivos'],
+    ['cobranza', 'Cobranza', 'cobrar*,pagar,cierre,facturar'],
+    ['almacen', 'Almacén', 'caduca*,resurtir*,camionetas,surtir,top']
+  ];
+  function vistaDeTablero(id) { return VISTAS_TABLERO.filter(function (v) { return v[0] === id; })[0] || null; }
+
   function puedeTarjeta(k) { return k === 'ganancia' || k === 'mes' ? puedeP('costos', 'VER') : (k === 'pagar' ? puedeP('proveedores', 'VER') : true); }
   /** "ventas*,cobrar" → [{ id, g }]; vacío = el original; "-" = sin tarjetas. */
   function leerAcomodo(t) {
@@ -11475,6 +11483,21 @@
     function elSuyo() { return leerAcomodo(estado.verComo ? '' : estado.miTablero); } // en "Ver como" se ve el original y no se guarda nada
     function enTexto(l) { return l.map(function (x) { return x.id + (x.g ? '*' : ''); }).join(','); }
     var acomodo = elSuyo(), base = enTexto(acomodo);
+    var vistaTb = !corto && !estado.verComo && vistaDeTablero(leer('jea_vista_tb')) ? leer('jea_vista_tb') : ''; // '' = mi acomodo
+    /** Las tarjetas como se ven: en una vista armada, primero las suyas y después las demás de la persona. */
+    function enVista() {
+      var v = vistaDeTablero(vistaTb);
+      if (!v) return acomodo;
+      var primero = leerAcomodo(v[2]), ya = {};
+      primero.forEach(function (x) { ya[x.id] = true; });
+      return primero.concat(acomodo.filter(function (x) { return !ya[x.id]; }));
+    }
+    function botonesVista() {
+      return '<div class="pildoras vistas-tb" role="group" aria-label="Qué ver primero">' + [['', 'Mi acomodo']].concat(VISTAS_TABLERO).map(function (v) {
+        var si = vistaTb === v[0];
+        return '<button type="button" class="pildora' + (si ? ' activo' : '') + '" data-vista-tb="' + v[0] + '" aria-pressed="' + si + '">' + v[1] + '</button>';
+      }).join('') + '</div>';
+    }
     $vista.innerHTML = cabInicio() + '<div id="tbCuerpo"><p>Cargando…</p></div>';
 
     function guardar() {
@@ -11645,6 +11668,8 @@
     function tarjeta(x, r) {
       var t = TARJETAS[x.id], tam = (x.g ? 'Hacer chica' : 'Hacer grande');
       if (corto) return panelInicio(t[0], t[1], t[2], ADENTRO_TARJETA[x.id](r, x.g));
+      // En una vista armada las tarjetas no se mueven: eso se hace en "Mi acomodo".
+      if (vistaTb) return '<section class="panel ' + t[2] + (x.g ? ' grande' : '') + '" data-tar="' + x.id + '" aria-label="' + esc(t[0]) + '"><div class="ph">' + sello(t[1], 'chico') + '<b>' + esc(t[0]) + '</b></div>' + ADENTRO_TARJETA[x.id](r, x.g) + '</section>';
       return '<section class="panel ' + t[2] + (x.g ? ' grande' : '') + '" data-tar="' + x.id + '" aria-label="' + esc(t[0]) + '"><div class="ph"><button type="button" class="asa" title="Arrastra para mover, o toca para ver opciones" aria-label="Mover ' + esc(t[0]) + '">' + ico('puntos') + '</button>' + sello(t[1], 'chico') + '<b>' + esc(t[0]) + '</b>' +
         '<button type="button" class="tam" title="' + tam + '" aria-label="' + tam + ' ' + esc(t[0]) + '">' + ico('tam') + '</button><button type="button" class="quita" title="Quitar" aria-label="Quitar ' + esc(t[0]) + '">' + ico('x') + '</button></div>' + ADENTRO_TARJETA[x.id](r, x.g) + '</section>';
     }
@@ -11660,10 +11685,10 @@
     function pintarTodo(r, caja) {
       var porRev = r.cierres.filter(function (c) { return c.estado === 'ENTREGADO'; }), n1 = r.autorizaciones.length + r.solicitudes.length + (r.transferencias.n ? 1 : 0) + (r.desfases || []).length, decidir = n1 + porRev.length;
       // Si quitó la tarjeta del cierre, los cierres por revisar salen en lo fijo: lo que hay que decidir nunca se esconde.
-      var sueltos = corto || lugar('cierre') < 0 ? porRev : [], n = n1 + sueltos.length;
+      var muestra = enVista(), sueltos = corto || !muestra.some(function (x) { return x.id === 'cierre'; }) ? porRev : [], n = n1 + sueltos.length;
       document.getElementById('tbResumen').textContent = decidir ? 'Tienes ' + decidir + (decidir === 1 ? ' cosa' : ' cosas') + ' por decidir.' : 'No tienes nada por decidir.';
       var fuera = Object.keys(TARJETAS).filter(function (k) { return lugar(k) < 0 && puedeTarjeta(k); });
-      caja.innerHTML = '<section class="panel fijo-arriba' + (n ? '' : ' nada') + '" data-sec="autorizar"><div class="con-sello">' + sello('revisar', 'chico') + '<div><strong>Por autorizar</strong> ' + (n ? '<span class="contador">' + n + '</span>' : '<span class="sub">nada pendiente</span>') + '</div></div>' + (n ? '<ul class="lista">' +
+      caja.innerHTML = (corto ? '' : botonesVista()) + '<section class="panel fijo-arriba' + (n ? '' : ' nada') + '" data-sec="autorizar"><div class="con-sello">' + sello('revisar', 'chico') + '<div><strong>Por autorizar</strong> ' + (n ? '<span class="contador">' + n + '</span>' : '<span class="sub">nada pendiente</span>') + '</div></div>' + (n ? '<ul class="lista">' +
         r.autorizaciones.map(function (x) {
           return '<li><strong>' + esc(x.vendedor) + ' quiere ' + esc(queAutoriza(x)) + '</strong><div class="sub">' + esc(x.cliente) + ' · ' + esc(fechaHora(x.fecha)) + '</div>' + x.renglones.map(function (l) {
             return '<div class="tb-precio">' + esc(l.nombre) + etqControlado({ controlado: l.controlado ? 'SI' : '' }) + ': ' + (l.controlado ? esc(cuantas(l.cantidad, l.unidad === 'CAJA' ? 'caja' : 'pieza')) + ', ' : '') + 'pide <b>' + esc(dinero(l.precio)) + '</b>' + (l.minimo > 0 ? ', mínimo ' + esc(dinero(l.minimo)) : '') + (l.costo !== undefined ? ', costo ' + esc(dinero(l.costo)) : '') + '</div>'; }).join('') + '<div>Motivo: ' + esc(x.motivo) + '</div>' +
@@ -11675,9 +11700,9 @@
         (r.desfases || []).map(function (x) { return '<li><strong>Entrada por revisar</strong> <span class="sub">' + esc(cuantas(x.piezas, 'pieza')) + '</span><div>' + esc(x.nombre) + (x.lote ? ' · lote ' + esc(x.lote) : '') + '</div><div class="sub">' + esc(x.vendedor || '') + ' la vendió sin estar registrada · nota ' + esc(x.folio) + ' · ' + esc(fechaHora(x.fecha)) + '</div><div class="acciones"><button type="button" class="btn-chico lleno" data-fresco="1" data-desf="' + esc(x.id) + '">Decir de dónde salió</button></div></li>'; }).join('') +
         sueltos.map(function (c) { return '<li><strong>Cierre de ' + esc(c.vendedor || c.ubicacion) + ' por revisar</strong> <span class="sub">' + esc(dinero(c.entregado)) + '</span><div class="sub">' + esc(c.ubicacion) + ' · ' + esc(fechaDMA(c.dia)) + '</div><div class="acciones"><button type="button" class="btn-chico lleno" data-cam="' + esc(c.ubicacion_id) + '" data-dia="' + esc(c.dia) + '">Revisar y contar</button></div></li>'; }).join('') + '</ul>' : '') + '</section>' +
         (corto ? (puedeP('autoriza_minimo', 'EDITAR') || puedeP('autoriza_costo', 'EDITAR') ? panelInicio('Token', 'telefono', 'c-fac', '<p class="sub">Para autorizar a un vendedor que está sin internet: te dicta un número y tú le dictas el token.</p><button type="button" class="btn sec" id="tbToken">Dictar un token</button>') : '') + '<div class="dash">' + tarjeta({ id: 'resurtir', g: true }, r) + '</div>' :
-        '<div class="escoge">' + (fuera.length ? '<b>Agregar:</b>' + fuera.map(function (k) { return '<button type="button" class="btn-chico ' + TARJETAS[k][2] + '" data-pon="' + k + '">' + ico('agregar') + esc(TARJETAS[k][0]) + '</button>'; }).join('') : '<span>Ya están todas las tarjetas.</span>') +
-          '<button type="button" class="btn-chico volver" id="tbOriginal">Volver al acomodo original</button></div>' +
-        '<div class="dash">' + acomodo.map(function (x) { return tarjeta(x, r); }).join('') + '</div>');
+        (vistaTb ? '<p class="sub nota-vista">Lo demás sigue abajo. Para mover o quitar tarjetas, vuelve a "Mi acomodo".</p>' : '<div class="escoge">' + (fuera.length ? '<b>Agregar:</b>' + fuera.map(function (k) { return '<button type="button" class="btn-chico ' + TARJETAS[k][2] + '" data-pon="' + k + '">' + ico('agregar') + esc(TARJETAS[k][0]) + '</button>'; }).join('') : '<span>Ya están todas las tarjetas.</span>') +
+          '<button type="button" class="btn-chico volver" id="tbOriginal">Volver al acomodo original</button></div>') +
+        '<div class="dash">' + muestra.map(function (x) { return tarjeta(x, r); }).join('') + '</div>');
       if (document.getElementById('tbToken')) document.getElementById('tbToken').onclick = ventanaToken;
       conectarGraficaMes(caja, r.mes);
       cadaUno(caja, '[data-desf]', function (b) { b.onclick = function () { aclararDesfase(de(r.desfases, b.dataset.desf), cargar); }; });
@@ -11696,7 +11721,14 @@
       cada('lote', function (id) { abrir({ p: 'historial', lote: id }); });
       cada('cli', function (id) { cargarDatosVentas().then(function () { if (vigente(gen)) fichaCliente(id, gen, cargar); }, avisarError); });
       cada('pon', function (id) { cambiar(function () { acomodo.push({ id: id, g: false }); }); avisar('"' + TARJETAS[id][0] + '" quedó al final del tablero.'); });
-      if (!corto) document.getElementById('tbOriginal').onclick = function () {
+      cadaUno(caja, '[data-vista-tb]', function (b) {
+        b.onclick = function () {
+          vistaTb = b.dataset.vistaTb; if (!estado.verComo) escribir('jea_vista_tb', vistaTb || null);
+          pintar(ultimo); cargar();
+          var yo = document.querySelector('#tbCuerpo [data-vista-tb="' + vistaTb + '"]'); if (yo) yo.focus();
+        };
+      });
+      if (document.getElementById('tbOriginal')) document.getElementById('tbOriginal').onclick = function () {
         var antes = acomodo;
         cambiar(function () { acomodo = leerAcomodo(''); });
         avisarConDeshacer('El tablero volvió a su acomodo original.', function () { if (vigente(gen)) cambiar(function () { acomodo = antes; }); });
@@ -11707,7 +11739,7 @@
           var yo = document.querySelector('#tbCuerpo [data-periodo="' + periodo + '"]'); if (yo) yo.focus();
         };
       });
-      Array.prototype.forEach.call(caja.querySelectorAll('[data-tar]'), conectarTarjeta);
+      if (!vistaTb) Array.prototype.forEach.call(caja.querySelectorAll('[data-tar]'), conectarTarjeta);
       rompecabezas(caja.querySelector('.dash'));
     }
 
@@ -11761,7 +11793,7 @@
       // Se abrió con permisos o acomodo guardados y el servidor trajo otros (una tarjeta nueva, por ejemplo).
       var suyo = elSuyo();
       if (!moviendo && enTexto(suyo) !== base) { base = enTexto(suyo); acomodo = suyo; if (ultimo) pintar(ultimo); }
-      var piden = corto ? '' : acomodo.map(function (x) { return x.id; }).filter(function (x) { return CON_DATOS_APARTE.indexOf(x) >= 0; }).sort().join(',');
+      var piden = corto ? '' : enVista().map(function (x) { return x.id; }).filter(function (x) { return CON_DATOS_APARTE.indexOf(x) >= 0; }).sort().join(',');
       alInstante('tablero', { tarjetas: piden }, cajaDe('tbCuerpo', gen), pintar, function (e) { if (!vigente(gen)) return; if (ultimo) return avisarError(e); document.getElementById('tbCuerpo').innerHTML = '<p class="error-txt">' + esc(errorTexto(e)) + '</p>'; });
     }
     estado.repintar = cargar;

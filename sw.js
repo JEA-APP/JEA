@@ -12,8 +12,8 @@
  * lo pide ('usar'), así que nunca se mezclan archivos de dos versiones.
  */
 'use strict';
-var VERSION = 'jea-v28';
-var VERSION_APP = '21';
+var VERSION = 'jea-v29';
+var VERSION_APP = '22';
 importScripts('compartido.js');
 var ARCHIVOS = ['./', 'index.html', 'estilos.css', 'falla.js', 'config.js', 'busqueda.js', 'compartido.js', 'app.js', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'icono-mascara-192.png', 'icono-mascara-512.png', 'logo-barra.svg', 'logo-barra-ancha.svg', 'logo-completo.svg'];
 
