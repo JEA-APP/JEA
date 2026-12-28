@@ -35,7 +35,7 @@
   var B = window.JEABusqueda;
   var ESPERA_MS = 30000;
   // Versión de la pantalla. Al publicar una nueva, súbela aquí y en sw.js (VERSION_APP).
-  var VERSION_APP = '20';
+  var VERSION_APP = '21';
 
   // gen: cambia cada vez que se abre una pantalla. Lo que llega tarde del servidor
   // para una pantalla que ya se cerró se ignora (antes eso daba errores en rojo).
@@ -1519,13 +1519,23 @@
     var n = window.navigator;
     return /Android/.test(n.userAgent || '') && ((n.deviceMemory > 0 && n.deviceMemory <= 2) || (n.hardwareConcurrency > 0 && n.hardwareConcurrency <= 4));
   }
-  function hayVidrio() {
+  var NIVELES_VIDRIO = ['Sólido', 'Suave', 'Medio', 'Fuerte'];
+  /** 0 sólido, 1 suave, 2 medio, 3 fuerte. Lo guardado por la versión 20 era 'SI' o 'NO'. */
+  function nivelVidrio() {
     var v = leer('jea_vidrio');
-    if (v === 'SI' || v === 'NO') return v === 'SI';
-    try { if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches && !esEscritorio()) return false; } catch (e) { /* sin esa consulta */ }
-    return !equipoSencillo();
+    if (v === 'SI') return 2;
+    if (v === 'NO') return 0;
+    if (v !== null && v !== undefined && /^[0-3]$/.test(String(v))) return Number(v);
+    try { if (window.matchMedia('(prefers-reduced-transparency: reduce)').matches && !esEscritorio()) return 0; } catch (e) { /* sin esa consulta */ }
+    return equipoSencillo() ? 0 : 2;
   }
-  function ponerVidrio() { document.body.classList.toggle('vidrio', hayVidrio()); }
+  function hayVidrio() { return nivelVidrio() > 0; }
+  function ponerVidrio() {
+    var n = nivelVidrio(), c = document.body.classList;
+    c.toggle('vidrio', n > 0);
+    c.toggle('v-suave', n === 1);
+    c.toggle('v-fuerte', n === 3);
+  }
   function prepararAspecto() {
     ponerVidrio();
     ponerNoche();
@@ -2442,7 +2452,9 @@
     pintarVerComo();
     function arriba() {
       var rol = rolEf();
-      document.getElementById('quien').textContent = estado.usuario.nombre + ' · ' + (estado.verComo ? 'viendo como ' : '') + (NOMBRE_ROL[rol] || rol);
+      // v21: si la persona se llama como su perfil (Soporte), no se repite.
+      var perfil = NOMBRE_ROL[rol] || rol;
+      document.getElementById('quien').textContent = !estado.verComo && estado.usuario.nombre === perfil ? perfil : estado.usuario.nombre + ' · ' + (estado.verComo ? 'viendo como ' : '') + perfil;
       menuVisible(true);
       pintarMenu();
     }
@@ -5968,7 +5980,7 @@
       (puedeP('ventas', 'EDITAR') && !esFacil() ? '<div class="panel" id="ajVender"><h3>Cómo vender</h3><div class="seg" role="group" aria-label="Cómo vender">' + [['junto', 'Todo junto'], ['pasos', 'Por pasos']].map(function (x) { var si = (x[0] === 'pasos') === porPasos(); return '<button type="button" class="chip' + (si ? ' activo' : '') + '" data-modo="' + x[0] + '" aria-pressed="' + si + '">' + x[1] + '</button>'; }).join('') + '</div><p class="sub">Es lo mismo que el botón de arriba al hacer una nota. Solo cambia en este equipo.</p></div>' : '') +
       (!esEscritorio() && !esFacil() ? '<div class="panel"><h3>Deslizar entre secciones</h3><label class="casilla interruptor" for="ajDeslizar"><input type="checkbox" id="ajDeslizar" role="switch"' + (deslizaPrendido() ? ' checked' : '') + '> Cambiar de sección deslizando de lado</label><p class="sub">Pasa a los botones de abajo que están junto. Al hacer una nota por pasos no se mueve.</p></div>' : '') +
       (esEscritorio() ? '<div class="panel" id="ajNoche"><h3>Modo noche</h3><div class="seg" role="group" aria-label="Modo noche">' + [['AUTO', 'Automático'], ['CLARO', 'Siempre claro'], ['OSCURO', 'Siempre oscuro']].map(function (x) { var si = modoNoche() === x[0]; return '<button type="button" class="chip' + (si ? ' activo' : '') + '" data-noche="' + x[0] + '" aria-pressed="' + si + '">' + x[1] + '</button>'; }).join('') + '</div><p class="sub">Automático se oscurece de las 6 p. m. a las 7 a. m. El botón de la luna, arriba, lo cambia por un rato. Solo cambia en este equipo.</p></div>' : '') +
-      '<div class="panel" id="ajVidrioPanel"><h3>Tarjetas de vidrio</h3><label class="casilla interruptor" for="ajVidrio"><input type="checkbox" id="ajVidrio" role="switch"' + (hayVidrio() ? ' checked' : '') + '> Tarjetas translúcidas</label><p class="sub">Apágalo si la app se siente lenta en este equipo.</p></div>' +
+      '<div class="panel" id="ajVidrioPanel"><h3>Tarjetas de vidrio</h3><label for="ajVidrio">Qué tanto se transparentan: <b id="ajVidrioTxt">' + NIVELES_VIDRIO[nivelVidrio()] + '</b></label><input type="range" id="ajVidrio" class="rango" min="0" max="3" step="1" value="' + nivelVidrio() + '" aria-valuetext="' + NIVELES_VIDRIO[nivelVidrio()] + '"><div class="rango-extremos" aria-hidden="true"><span>Sólido</span><span>Fuerte</span></div><p class="sub">Si la app se siente lenta en este equipo, muévelo hacia Sólido.</p></div>' +
       '<div class="panel" id="ajVerPanel">' + htmlVersion('') + '</div>' +
       (admin ? '' : avisoPriv) +
       (esAdminReal() && !estado.verComo ? '<div class="panel"><h3>Ver como</h3>' + info('Prueba la app como la ve otro perfil. <b>Lo que guardes queda a tu nombre</b>, con la marca del perfil.', 'Son los mismos permisos y las mismas pantallas. Arriba verás una franja para volver a Soporte.') +
@@ -5994,7 +6006,13 @@
       document.getElementById('ajReporte').onclick = ventanaReportar;
       cadaUno($vista, '#ajVender [data-modo]', function (b) { b.onclick = function () { escribir(claveVerVender(), b.dataset.modo); cadaUno($vista, '#ajVender [data-modo]', function (x) { x.classList.toggle('activo', x === b); x.setAttribute('aria-pressed', x === b); }); avisar(b.dataset.modo === 'pasos' ? 'Las notas se hacen por pasos.' : 'Las notas se ven todo junto.'); }; });
       if (document.getElementById('ajDeslizar')) document.getElementById('ajDeslizar').onchange = function () { escribir('jea_deslizar', this.checked ? null : 'NO'); avisar(this.checked ? 'Ya puedes deslizar entre secciones.' : 'Deslizar quedó apagado.'); };
-      document.getElementById('ajVidrio').onchange = function () { escribir('jea_vidrio', this.checked ? 'SI' : 'NO'); ponerVidrio(); avisar(this.checked ? 'Tarjetas de vidrio.' : 'Tarjetas sólidas.'); };
+      document.getElementById('ajVidrio').oninput = function () {
+        var n = Number(this.value);
+        escribir('jea_vidrio', String(n));
+        ponerVidrio();
+        this.setAttribute('aria-valuetext', NIVELES_VIDRIO[n]);
+        document.getElementById('ajVidrioTxt').textContent = NIVELES_VIDRIO[n];
+      };
       cadaUno($vista, '#ajNoche [data-noche]', function (b) { b.onclick = function () { elegirNoche(b.dataset.noche); cadaUno($vista, '#ajNoche [data-noche]', function (x) { x.classList.toggle('activo', x === b); x.setAttribute('aria-pressed', x === b); }); }; });
     }
     // v7: ya guardados, los datos se ven en gris en un recuadro con "Editar datos" (para no cambiarlos por error).
@@ -9062,15 +9080,15 @@
       html: (puedeP('clientes', 'EDITAR') ? '<div class="lapiz-der">' + lapiz('fcEditar', 'Editar datos del cliente') + '</div>' : '') + '<div class="sub">' + esc(textoCredito(c)) + (c.rfc ? ' · RFC ' + esc(c.rfc) : ' · sin RFC') + (c.telefono ? ' · tel. ' + esc(c.telefono) : ' · sin teléfono') +
         (c.descuento ? ' · descuento ' + esc(c.descuento) + ' %' : '') + '</div>' +
         (c.ruta || c.ubicacion ? '<div class="sub">' + [c.ruta ? 'Ruta: <b>' + esc(c.ruta) + '</b>' : '', c.ubicacion ? esc(c.ubicacion) : ''].filter(Boolean).join(' · ') + '</div>' : '') +
-        '<div id="fcCuenta">' + (verCuenta ? '<p>Cargando estado de cuenta…</p>' : '') + '</div>' +
-        '<div class="acciones">' +
+        '<div class="acciones ficha-acc">' +
         (puedeP('ventas', 'EDITAR') ? '<button type="button" class="btn-chico lleno" id="fcVender">Nueva nota</button>' : '') +
         (puedeP('cobrar', 'EDITAR') ? '<button type="button" class="btn-chico" id="fcCobrar">' + cobrarTxt() + '</button>' : '') +
         (rolEf() === 'VENDEDOR' && puedeP('clientes', 'EDITAR') && !esEscritorio() ? '<button type="button" class="btn-chico" id="fcLugar">' + ico('lugar') + (c.geo ? ' Corregir ubicación aquí' : ' Guardar ubicación aquí') + '</button>' : '') +
         (leerGeo(c.geo) ? '<button type="button" class="btn-chico" id="fcLlegar">' + ico('lugar') + ' Cómo llegar</button>' : '') +
-        '</div>'
+        '</div>' +
+        '<div id="fcCuenta">' + (verCuenta ? '<p>Cargando estado de cuenta…</p>' : '') + '</div>'
     });
-    var b;
+    var b, verTodos = false;
     if ((b = document.getElementById('fcVender'))) b.onclick = function () {
       var deOtro = empezarNotaPara(c.id);
       if (deOtro === null) return;
@@ -9100,12 +9118,19 @@
               '<div class="sub">' + esc(fechaHora(String(n.fecha).slice(0, 10))) + ' · de ' + esc(dinero(n.importe)) + (n.vence ? ' · ' + (vencida ? '<span class="error-txt">vencida ' + esc(fechaHora(n.vence)) + '</span>' : 'vence ' + esc(fechaHora(n.vence))) : '') + '</div></li>';
           }).join('') + '</ul>';
         })() +
-        '<h3>Movimientos</h3><ul class="lista caja-desliza">' + ec.movimientos.slice().reverse().slice(0, 60).map(function (m) {
+        '<h3>Movimientos</h3><ul class="lista caja-desliza" id="fcMovs">' + ec.movimientos.slice().reverse().slice(0, 60).map(function (m, i) {
           var recibo = m.tipo === 'ABONO' && m.recibo && !recibosPuestos[m.recibo] && (recibosPuestos[m.recibo] = true);
           var titulo = m.tipo === 'ABONO' && m.venta_id ? 'Abono a nota ' + (m.folio || '') : (TIPO_CUENTA_TXT[m.tipo] || m.tipo) + ' ' + (m.folio || '');
-          return '<li class="mov"><div class="mov-cab"><strong>' + esc(titulo) + '</strong><span>' + (m.tipo === 'CARGO' ? '' : '−') + esc(dinero(m.importe)) + '</span></div>' +
+          // v21: se ven los tres más nuevos; lo demás, con "Ver todos".
+          return '<li class="mov' + (i > 2 && !verTodos ? ' oculto' : '') + '"><div class="mov-cab"><strong>' + esc(titulo) + '</strong><span>' + (m.tipo === 'CARGO' ? '' : '−') + esc(dinero(m.importe)) + '</span></div>' +
             '<div class="sub">' + esc(fechaHora(m.fecha)) + (m.forma_pago ? ' · ' + esc(nombreMetodo(m.forma_pago)) : '') + (m.tipo === 'CARGO' && m.vence ? ' · vence ' + esc(fechaHora(m.vence)) : '') + (recibo ? ' · <button type="button" class="enlace" data-recibo="' + esc(m.recibo) + '">Reenviar recibo</button>' : '') + '</div></li>';
-        }).join('') + '</ul>';
+        }).join('') + '</ul>' + (ec.movimientos.length > 3 && !verTodos ? '<div class="acciones"><button type="button" class="btn-chico" id="fcTodos">Ver todos (' + Math.min(ec.movimientos.length, 60) + ')</button></div>' : '');
+      var vt = document.getElementById('fcTodos');
+      if (vt) vt.onclick = function () {
+        verTodos = true;
+        cadaUno(box, '#fcMovs > li.oculto', function (li) { li.classList.remove('oculto'); });
+        vt.parentNode.parentNode.removeChild(vt.parentNode);
+      };
       Array.prototype.forEach.call(box.querySelectorAll('[data-recibo]'), function (b) { b.onclick = function () {
         var ms = ec.movimientos.filter(function (m) { return m.recibo === b.dataset.recibo && m.tipo === 'ABONO'; });
         var rec = { cliente: c.nombre, fecha: ms[0].fecha, folio: b.dataset.recibo, monto: redondo(ms.reduce(function (t, m) { return t + m.importe; }, 0)), forma: ms[0].forma_pago, saldo: s.saldo,

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es" data-version="20">
+<html lang="es" data-version="21">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,12 @@
 </head>
 <body>
   <header class="barra">
+    <!-- v21: la ola azul de la barra; el tramo del logo no se estira y el resto sí. -->
+    <svg class="ola-color" width="0" height="0" aria-hidden="true" focusable="false"><defs><linearGradient id="olaG" x1="0" y1="0" x2="0" y2="70" gradientUnits="userSpaceOnUse"><stop offset="0" class="ola-a"/><stop offset="1" class="ola-b"/></linearGradient></defs></svg>
+    <svg class="ola o-logo o-tel" viewBox="0 0 150 70" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path fill="url(#olaG)" d="M0 0H150V14C112 20 122 60 100 70H0Z"/></svg>
+    <svg class="ola o-resto o-tel" viewBox="0 0 260 70" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path fill="url(#olaG)" d="M0 0H260V12C235 8 205 15 170 19C120 25 70 4 0 14Z"/></svg>
+    <svg class="ola o-logo o-pc" viewBox="0 0 380 70" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path fill="url(#olaG)" d="M0 0H380V9C312 13 322 58 248 70H0Z"/></svg>
+    <svg class="ola o-resto o-pc" viewBox="0 0 1000 70" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path fill="url(#olaG)" d="M0 0H1000V10C850 4 720 13 560 10C380 7 200 5 0 9Z"/></svg>
     <!-- v16: el logo en blanco sobre el color de la sección; en la computadora, el ancho. -->
     <picture><source media="(min-width: 1024px)" srcset="logo-barra-ancha.svg" width="179" height="52"><img class="barra-logo" src="logo-barra.svg" width="96" height="60" alt="JEA Distribuidora"></picture>
     <span class="barra-der"><span id="quien" class="quien"></span>

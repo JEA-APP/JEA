@@ -1,4 +1,4 @@
-/* JEA 20 */
+/* JEA 21 */
 :root {
     --fondo: #d9e2f2; --panel: #ffffff; --texto: #0e1a33; --suave: #4b566e;
     --borde: #b9c5dc; --peligro: #b5121b; --alerta: #8f3f00;
@@ -1315,15 +1315,12 @@ body.arrastrando { user-select: none; -webkit-user-select: none; }
   /* Venta de mostrador: las pestañas no cambian de lugar; solo el formulario va a un ancho cómodo. */
   body.con-menu .vista[data-ancho="form"]:has(> .ve-secciones) { max-width: 1480px; }
   body.con-menu .vista[data-ancho="form"]:has(> .ve-secciones) > :not(h2):not(.ve-secciones) { max-width: 924px; margin-left: auto; margin-right: auto; }
-  body.con-menu .barra::before { width: 262px; }
 }
 /* v20: barra de arriba en todos los equipos: el color fuerte solo detrás del logo y lo demás claro del mismo tono. */
 .barra { background: var(--sc7); color: var(--s); box-shadow: inset 0 -1px 0 var(--sb4); }
-.barra::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--pad) + 96px); border-radius: 0 0 24px 0; background: var(--s) linear-gradient(var(--s1), var(--s)); }
 .barra > * { position: relative; }
 .barra .quien { color: var(--s2); }
 .barra .engrane { background: var(--sc); color: var(--s2); box-shadow: inset 0 0 0 1px var(--sb4); }
-@media (min-width: 1024px) { body:not(.con-menu) .barra::before { width: 224px; } }
 
 /* Con mouse, se marca lo que se puede tocar (y solo eso). */
 @media (hover: hover) and (pointer: fine) {
@@ -1420,6 +1417,35 @@ body.vidrio .fantasma { background: var(--fondo); }
 .btn-camara { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; height: 48px; margin: 0; padding: 0; border: 0; border-radius: 12px; background: var(--sc); color: var(--s); box-shadow: inset 0 0 0 1.5px var(--sb); cursor: pointer; }
 .btn-camara .ic { width: 26px; height: 26px; }
 .enlace ~ .btn-camara { margin-left: 8px; vertical-align: middle; }
+/* v21: la ola de la barra de arriba. El azul va de lado a lado por el filo y los botones quedan debajo. */
+.barra > .ola { position: absolute; top: 0; height: 100%; pointer-events: none; }
+/* El color de la ola va en un dibujo aparte que nunca se esconde: desde uno escondido no se pinta. */
+.barra > .ola-color { position: absolute; width: 0; height: 0; }
+/* Con una ventana abierta, los avisitos de arriba no la tapan. */
+html.con-encima .actualiza.listo, html.con-encima .estado-datos.flota { display: none; }
+.ola-a { stop-color: var(--s1); }
+.ola-b { stop-color: var(--s); }
+.barra > .barra-der { align-self: flex-end; margin-bottom: 3px; }
+.barra > .o-pc { display: none; }
+@media (max-width: 1023px) {
+  :root { --cab: 68px; }
+  body .barra > .o-logo.o-tel { left: 0; width: 150px; }
+  body .barra > .o-resto.o-tel { left: 149px; width: calc(100% - 149px); }
+  .barra > picture { width: 112px; }
+}
+@media (min-width: 1024px) {
+  .barra > .o-tel { display: none; }
+  .barra > .o-pc { display: block; }
+  .barra > .o-logo.o-pc { left: 0; width: 380px; }
+  .barra > .o-resto.o-pc { left: 379px; width: calc(100% - 379px); }
+}
+/* v21: deslizador del vidrio. */
+.rango { display: block; width: 100%; height: 44px; margin: 6px 0 0; padding: 0; accent-color: var(--s); }
+.rango-extremos { display: flex; justify-content: space-between; font-size: 14px; color: var(--suave); }
+body.vidrio.v-suave { --v-fondo: rgba(255,255,255,.74); --v-brillo1: rgba(255,255,255,.4); --v-reflejo: rgba(255,255,255,.6); --v-reflejo2: rgba(255,255,255,.25); --v-franja: rgba(255,255,255,.16); --v-contorno: rgba(20,48,120,.15); --v-dentro: rgba(255,255,255,.6); --v-barra: rgba(255,255,255,.8); }
+body.vidrio.v-fuerte { --v-fondo: rgba(255,255,255,.3); --v-brillo1: rgba(255,255,255,.6); --v-reflejo: rgba(255,255,255,1); --v-reflejo2: rgba(255,255,255,.45); --v-franja: rgba(255,255,255,.55); --v-contorno: rgba(20,48,120,.28); --v-dentro: rgba(255,255,255,.34); --v-barra: rgba(255,255,255,.4); }
+/* v21: ficha del cliente, las acciones a la mano. */
+.ficha-acc { margin-top: 10px; }
 /* ---------- modo noche (generado con herramientas/noche.py; no editar a mano) ---------- */
 @media screen and (min-width: 1024px) {
   html.noche { --fondo: #131926; --panel: #1e2638; --texto: #bdcbe8; --suave: #b4bbc9; --borde: #2e3e5c; --alerta: #f6c095; --plano: #1a2335; --raya: #2d3e5c; --sombra: 0 1px 1px rgba(0,0,0,0.29), 0 3px 6px rgba(0,0,0,0.24), 0 12px 24px rgba(0,0,0,0.34); --sombra-chica: 0 1px 1px rgba(0,0,0,0.29), 0 3px 8px rgba(0,0,0,0.29); --sc: #171e2e; --sb: #2d3d5c; --sc4: #1a2235; --sc7: #182032; --hundido: #192132; --banda: #192333; --seg: #141a28; --sb4: #2d3e5c; --s-luz: #7aa7ff; --s-tinta: #b1c7f6; }
@@ -1906,7 +1932,6 @@ body.vidrio .fantasma { background: var(--fondo); }
   html.noche .fantasma.c-cli { --fondo: #1b1326; }
   html.noche .fantasma.c-fac { --fondo: #121721; }
   html.noche .barra { background: var(--sc7); color: var(--s-luz); box-shadow: inset 0 -1px 0 var(--sb4); }
-  html.noche .barra::before { background: var(--s) linear-gradient(var(--s1), var(--s)); }
   html.noche .barra .quien { color: var(--s-tinta); }
   html.noche .barra .engrane { background: var(--sc); color: var(--s-tinta); box-shadow: inset 0 0 0 1px var(--sb4); }
 }
@@ -1953,10 +1978,13 @@ body.vidrio .fantasma { background: var(--fondo); }
   html.noche body.vidrio .barra, html.noche body.vidrio .barra-abajo, html.noche body.vidrio.con-menu .menu { background-color: var(--v-barra); }
   html.noche body.vidrio .fantasma { background: var(--fondo); }
   html.noche .btn-camara { border: 0; background: var(--sc); color: var(--s-luz); box-shadow: inset 0 0 0 1.5px var(--sb); }
+  html.noche .rango-extremos { color: var(--suave); }
 }
 @media screen and (min-width: 1024px) {
   html.noche { color-scheme: dark; --peligro-luz: #ff9d97; --s-luz: #8fb2ff; --s-tinta: #c3d5ff; }
   html.noche body.vidrio { --mancha1: rgba(36,90,197,.34); --mancha2: rgba(7,125,146,.24); --mancha3: rgba(107,47,179,.22); --suave: #b4bbc9; --v-fondo: rgba(30,39,60,.55); --v-brillo1: rgba(255,255,255,.09); --v-brillo2: rgba(255,255,255,0); --v-brillo3: rgba(255,255,255,.04); --v-borde: rgba(255,255,255,.16); --v-sombra: rgba(0,0,0,.45); --v-dentro: rgba(18,24,38,.5); --v-barra: rgba(22,29,45,.62); --v-aviso: rgba(62,50,22,.55); --v-reflejo: rgba(255,255,255,.2); --v-reflejo2: rgba(255,255,255,.07); --v-franja: rgba(255,255,255,.05); --v-filo: rgba(255,255,255,.3); --v-contorno: rgba(0,0,0,.45); }
+  html.noche body.vidrio.v-suave { --v-fondo: rgba(30,39,60,.8); --v-franja: rgba(255,255,255,.02); --v-dentro: rgba(18,24,38,.7); --v-barra: rgba(22,29,45,.85); }
+  html.noche body.vidrio.v-fuerte { --v-fondo: rgba(30,39,60,.36); --v-brillo1: rgba(255,255,255,.13); --v-reflejo: rgba(255,255,255,.28); --v-franja: rgba(255,255,255,.09); --v-dentro: rgba(18,24,38,.36); --v-barra: rgba(22,29,45,.45); }
   html.noche .pildora.activo { background: #e6ecf8; color: #0e1a33; }
   html.noche .aviso:not(.error) { background: #2b3653; box-shadow: 0 8px 24px rgba(0,0,0,.6); }
   html.noche .logo-entrar { padding: 14px; border-radius: 18px; background: #f4f7fd; }

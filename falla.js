@@ -5,7 +5,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = '20', anotado = false, lista = false;
+  var VERSION = '21', anotado = false, lista = false;
 
   /** El error se deja anotado como los demás: app.js se lo manda a Soporte en cuanto logra abrir. */
   function anotar(mensaje) {
